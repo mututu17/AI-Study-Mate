@@ -1,0 +1,11 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f7f8fc; color: #1e2435; font-family: Arial, "Noto Sans KR", sans-serif; }
+button, textarea, input { font: inherit; }
+button { cursor: pointer; }
+.scrollbar-hide { scrollbar-width: none; }
+.scrollbar-hide::-webkit-scrollbar { display:none; }
