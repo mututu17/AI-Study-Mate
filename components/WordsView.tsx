@@ -9,7 +9,7 @@ import { isDue, wrongRate } from '@/lib/srs';
 import { db, type Word } from '@/storage/db';
 import { addWord, addWords, deleteWord, updateWord } from '@/storage/words';
 import ExamplePanel, { ExampleButton } from './ExamplePanel';
-import { Card, Heading, Notice, SoonBadge, WordStats, btn, inputClass } from './ui';
+import { Card, Heading, Notice, SoonBadge, WordStats, btn, inputBase, inputClass } from './ui';
 
 type SortKey = 'recent' | 'alpha' | 'wrong';
 type SourceFilter = 'all' | 'user' | 'toeic';
@@ -178,8 +178,8 @@ function WordRow({ word, due }: { word: Word; due: boolean }) {
   if (editing) {
     return <li className="py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <input value={draftWord} onChange={event => setDraftWord(event.target.value)} onKeyDown={onKey} aria-label="단어 수정" autoFocus className={`${inputClass} w-[180px] py-2`} />
-        <input value={draftMeaning} onChange={event => setDraftMeaning(event.target.value)} onKeyDown={onKey} aria-label="뜻 수정" className={`${inputClass} min-w-[180px] flex-1 py-2`} />
+        <input value={draftWord} onChange={event => setDraftWord(event.target.value)} onKeyDown={onKey} aria-label="단어 수정" autoFocus className={`${inputBase} w-[180px] py-2`} />
+        <input value={draftMeaning} onChange={event => setDraftMeaning(event.target.value)} onKeyDown={onKey} aria-label="뜻 수정" className={`${inputBase} min-w-[180px] flex-1 py-2`} />
         <button onClick={save} className={btn.ghost} aria-label="저장"><Check size={15} /> 저장</button>
         <button onClick={() => setEditing(false)} className={btn.ghost} aria-label="취소"><X size={15} /></button>
       </div>

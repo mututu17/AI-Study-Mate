@@ -11,7 +11,9 @@ export const btn = {
   danger: 'inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-400 transition hover:bg-rose-50 hover:text-rose-600'
 };
 
-export const inputClass = 'w-full rounded-xl border border-slate-200 bg-[#fbfcfe] px-3.5 py-2.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-50';
+/** 너비·세로 여백이 없는 입력칸 기본 스타일. 너비를 직접 줄 때 쓴다(w-full과 함께 쓰면 지정한 너비가 무시된다). */
+export const inputBase = 'rounded-xl border border-slate-200 bg-[#fbfcfe] px-3.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-indigo-300 focus:ring-4 focus:ring-indigo-50';
+export const inputClass = `${inputBase} w-full py-2.5`;
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`rounded-2xl border border-[#eaecf2] bg-white p-5 shadow-[0_3px_14px_rgba(35,42,80,.03)] md:p-6 ${className}`}>{children}</section>;

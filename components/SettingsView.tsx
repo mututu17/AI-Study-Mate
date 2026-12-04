@@ -5,7 +5,7 @@ import { Bell, Eye, EyeOff, HardDrive, KeyRound, Library, ListChecks, LogIn, Set
 import { notificationsSupported, requestNotificationPermission, showNotification } from '@/lib/notify';
 import { requestPersistentStorage } from '@/storage/db';
 import { DEFAULT_GEMINI_MODEL, deleteSetting, setSetting, useSettings, type Direction, type Settings } from '@/storage/settings';
-import { Card, Heading, Notice, SoonBadge, btn, inputClass } from './ui';
+import { Card, Heading, Notice, SoonBadge, btn, inputBase, inputClass } from './ui';
 
 export default function SettingsView() {
   const settings = useSettings();
@@ -116,7 +116,7 @@ function TestSection({ settings }: { settings: Settings }) {
       <div>
         <label htmlFor="question-count" className="mb-2 block text-[11px] font-semibold text-slate-500">한 회차 문제 수 (5~100)</label>
         <div className="flex items-center gap-1.5">
-          <input id="question-count" type="number" min={5} max={100} value={count} onChange={event => setCount(event.target.value)} onBlur={commitCount} onKeyDown={event => event.key === 'Enter' && commitCount()} className={`${inputClass} w-20 py-2`} />
+          <input id="question-count" type="number" min={5} max={100} value={count} onChange={event => setCount(event.target.value)} onBlur={commitCount} onKeyDown={event => event.key === 'Enter' && commitCount()} className={`${inputBase} w-20 py-2`} />
           {[10, 20, 50].map(value => <button key={value} onClick={() => { setCount(String(value)); void setSetting('questionsPerTest', value); }} className={`rounded-lg px-2.5 py-2 text-xs font-semibold ${settings.questionsPerTest === value ? 'bg-indigo-600 text-white' : 'bg-slate-50 text-slate-500 hover:bg-slate-100'}`}>{value}</button>)}
         </div>
       </div>
