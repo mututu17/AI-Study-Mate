@@ -8,6 +8,7 @@ import { parseBulk } from '@/lib/parse';
 import { isDue, wrongRate } from '@/lib/srs';
 import { db, type Word } from '@/storage/db';
 import { addWord, addWords, deleteWord, updateWord } from '@/storage/words';
+import ExamplePanel, { ExampleButton } from './ExamplePanel';
 import { Card, Heading, Notice, SoonBadge, WordStats, btn, inputClass } from './ui';
 
 type SortKey = 'recent' | 'alpha' | 'wrong';
@@ -155,6 +156,7 @@ function ToeicComingSoon() {
 
 function WordRow({ word, due }: { word: Word; due: boolean }) {
   const [editing, setEditing] = useState(false);
+  const [showExamples, setShowExamples] = useState(false);
   const [draftWord, setDraftWord] = useState(word.word);
   const [draftMeaning, setDraftMeaning] = useState(word.meaning);
   const [error, setError] = useState('');
@@ -199,9 +201,11 @@ function WordRow({ word, due }: { word: Word; due: boolean }) {
         </div>
       </div>
       <div className="flex items-center gap-0.5">
+        <ExampleButton open={showExamples} onToggle={() => setShowExamples(!showExamples)} />
         <button onClick={startEdit} className={btn.ghost} aria-label={`${word.word} 수정`}><Pencil size={14} /></button>
         <button onClick={remove} className={btn.danger} aria-label={`${word.word} 삭제`}><Trash2 size={14} /></button>
       </div>
     </div>
+    {showExamples && <ExamplePanel wordId={word.id} word={word.word} />}
   </li>;
 }

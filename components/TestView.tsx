@@ -9,6 +9,7 @@ import { todayStr } from '@/lib/srs';
 import { createSession } from '@/storage/sessions';
 import { getSettings, setSetting, useSettings, type Direction } from '@/storage/settings';
 import { getDueWords, getTestableWords, recordAnswer } from '@/storage/words';
+import ExamplePanel, { ExampleButton } from './ExamplePanel';
 import { useNav, type TestMode } from './nav';
 import { Card, Heading, Notice, btn } from './ui';
 
@@ -216,10 +217,19 @@ function ResultPanel({ run, onRetry, onNew, onClose, starting }: { run: TestRun;
       <h3 className="mb-3 text-sm font-bold">틀린 단어 <span className="text-rose-600">{wrong.length}</span>개</h3>
       {!wrong.length ? <p className="py-4 text-center text-xs text-slate-400">{answered.length ? '모두 맞혔어요. 완벽해요!' : '푼 문제가 없어요.'}</p> :
         <ul className="divide-y divide-slate-100">
-          {wrong.map(question => <li key={question.wordId} className="py-3">
-            <span className="font-bold text-slate-800">{question.word}</span> <span className="text-sm text-slate-600">— {question.meaning}</span>
-          </li>)}
+          {wrong.map(question => <WrongWord key={question.wordId} question={question} />)}
         </ul>}
     </Card>
   </div>;
+}
+
+function WrongWord({ question }: { question: Question }) {
+  const [open, setOpen] = useState(false);
+  return <li className="py-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 flex-1"><span className="font-bold text-slate-800">{question.word}</span> <span className="text-sm text-slate-600">— {question.meaning}</span></div>
+      <ExampleButton open={open} onToggle={() => setOpen(!open)} />
+    </div>
+    {open && <ExamplePanel wordId={question.wordId} word={question.word} />}
+  </li>;
 }
