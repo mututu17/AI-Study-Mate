@@ -25,7 +25,8 @@ describe('단어 저장', () => {
       { word: 'Budget', meaning: '예산2' },
       { word: 'revenue', meaning: '수익' }
     ]);
-    expect(result).toEqual({ added: 2, skipped: 2 });
+    expect(result).toMatchObject({ added: 2, skipped: 2 });
+    expect(result.words.map(word => word.word)).toEqual(['budget', 'revenue']);
   });
 
   it('수정 시 다른 단어와 겹치면 거부, 삭제 시 예문도 삭제', async () => {

@@ -38,7 +38,7 @@ export async function addWord(word: string, meaning: string): Promise<AddResult>
 }
 
 /** 여러 단어를 한 번에 추가한다. 이미 있는 단어와 목록 안의 중복은 건너뛴다. */
-export async function addWords(pairs: { word: string; meaning: string }[]): Promise<{ added: number; skipped: number }> {
+export async function addWords(pairs: { word: string; meaning: string }[]): Promise<{ added: number; skipped: number; words: Word[] }> {
   return db.transaction('rw', db.words, async () => {
     const existing = new Set((await db.words.orderBy('wordKey').keys()) as string[]);
     const now = Date.now();
@@ -52,7 +52,7 @@ export async function addWords(pairs: { word: string; meaning: string }[]): Prom
       records.push(record);
     });
     await db.words.bulkAdd(records);
-    return { added: records.length, skipped };
+    return { added: records.length, skipped, words: records };
   });
 }
 

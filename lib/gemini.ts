@@ -17,15 +17,18 @@ export interface GeneratedExample {
   translation: string;
 }
 
-export interface GenerateOptions {
+interface RequestOptions {
   apiKey: string;
   model: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+export interface GenerateOptions extends RequestOptions {
   word: string;
   meaning: string;
   /** 이미 저장된 예문 (겹치지 않게 프롬프트에 넣는다) */
   existing: string[];
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
 }
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -55,7 +58,8 @@ function errorFromResponse(status: number, data: unknown, model: string): Gemini
   return new GeminiError('other', `Gemini 요청이 거부됐어요 (HTTP ${status}). 설정의 모델명과 키를 확인해 주세요.`);
 }
 
-export async function generateExample({ apiKey, model, word, meaning, existing, fetchImpl = fetch, timeoutMs = 30_000 }: GenerateOptions): Promise<GeneratedExample> {
+/** Gemini에 JSON 응답을 요청하고 파싱한 값을 돌려준다. 실패는 종류별 GeminiError로 바꾼다. */
+async function requestJson({ apiKey, model, fetchImpl = fetch, timeoutMs = 30_000 }: RequestOptions, prompt: string, responseSchema: object, temperature: number): Promise<unknown> {
   const key = apiKey.trim();
   if (!key) throw new GeminiError('no-key', '설정에서 Gemini API 키를 입력하세요.');
   const modelName = model.trim().replace(/^models\//, '');
@@ -67,16 +71,8 @@ export async function generateExample({ apiKey, model, word, meaning, existing, 
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: buildPrompt(word, meaning, existing) }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: 'OBJECT',
-            properties: { sentence: { type: 'STRING' }, translation: { type: 'STRING' } },
-            required: ['sentence', 'translation']
-          },
-          temperature: 0.9
-        }
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', responseSchema, temperature }
       })
     });
   } catch (cause) {
@@ -93,10 +89,92 @@ export async function generateExample({ apiKey, model, word, meaning, existing, 
   const parts = (data as { candidates?: { content?: { parts?: { text?: string }[] } }[] })?.candidates?.[0]?.content?.parts ?? [];
   const text = parts.map(part => part.text ?? '').join('').trim();
   try {
-    const parsed = JSON.parse(text) as Partial<GeneratedExample>;
-    const sentence = typeof parsed.sentence === 'string' ? parsed.sentence.trim() : '';
-    const translation = typeof parsed.translation === 'string' ? parsed.translation.trim() : '';
-    if (sentence && translation) return { sentence, translation };
-  } catch { /* 아래에서 처리 */ }
+    return JSON.parse(text);
+  } catch {
+    throw new GeminiError('bad-response', 'Gemini 응답을 읽지 못했어요. 다시 시도해 주세요.');
+  }
+}
+
+const EXAMPLE_SCHEMA = {
+  type: 'OBJECT',
+  properties: { sentence: { type: 'STRING' }, translation: { type: 'STRING' } },
+  required: ['sentence', 'translation']
+};
+
+export async function generateExample(options: GenerateOptions): Promise<GeneratedExample> {
+  const parsed = await requestJson(options, buildPrompt(options.word, options.meaning, options.existing), EXAMPLE_SCHEMA, 0.9) as Partial<GeneratedExample> | null;
+  const sentence = typeof parsed?.sentence === 'string' ? parsed.sentence.trim() : '';
+  const translation = typeof parsed?.translation === 'string' ? parsed.translation.trim() : '';
+  if (sentence && translation) return { sentence, translation };
   throw new GeminiError('bad-response', 'Gemini 응답을 읽지 못했어요. 다시 시도해 주세요.');
+}
+
+/* ───────── 일괄 입력 정리: 형식이 제각각인 텍스트에서 단어·뜻 뽑기 ───────── */
+
+export interface ExtractOptions extends RequestOptions {
+  /** 형식을 알아보지 못한 줄들 */
+  text: string;
+}
+
+export interface ExtractedWords {
+  pairs: { word: string; meaning: string }[];
+  /** 입력에 없는 단어, 한글 뜻이 없는 항목 등 걸러 낸 개수 */
+  dropped: number;
+}
+
+export function buildExtractPrompt(text: string): string {
+  return '다음은 사용자가 영단어장에 넣으려고 붙여넣은 텍스트입니다. 형식이 제각각이고, 단어만 띄어쓰기로 나열했을 수도 있습니다.\n' +
+    '텍스트에서 영어 단어와 숙어를 찾아 한국어 뜻과 짝지어 JSON 배열로 출력하세요.\n' +
+    '규칙:\n' +
+    '- 텍스트에 그 단어의 한국어 뜻이 함께 적혀 있으면 그 뜻을 그대로 쓰세요.\n' +
+    '- 뜻이 없으면 토익에서 자주 쓰이는 한국어 뜻을 1~3개, 쉼표로 구분해 짧게 쓰세요.\n' +
+    "- 'carry out', 'in charge of'처럼 함께 쓰인 숙어는 하나로 묶으세요.\n" +
+    '- 단어는 텍스트에 적힌 철자 그대로 쓰고, 텍스트에 없는 단어는 만들지 마세요.\n' +
+    '- 번호, 기호, 영어 단어가 아닌 내용은 무시하고, 같은 단어는 한 번만 넣으세요.\n' +
+    '형식: [{"word": "영어 단어", "meaning": "한국어 뜻"}]\n' +
+    '텍스트:\n"""\n' + text + '\n"""';
+}
+
+const EXTRACT_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: { word: { type: 'STRING' }, meaning: { type: 'STRING' } },
+    required: ['word', 'meaning']
+  }
+};
+
+const HANGUL = /[ㄱ-ㆎ가-힣]/;
+const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Gemini 응답을 검증한다. 입력 텍스트에 없는 단어(지어낸 단어), 한글 뜻이 없는 항목, 너무 긴 항목은 뺀다.
+ */
+export function sanitizeExtracted(raw: unknown, sourceText: string): ExtractedWords {
+  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { words?: unknown } | null)?.words) ? (raw as { words: unknown[] }).words : null;
+  if (!list) throw new GeminiError('bad-response', 'Gemini 응답을 읽지 못했어요. 다시 시도해 주세요.');
+  const source = squash(sourceText).toLowerCase();
+  const seen = new Set<string>();
+  const result: ExtractedWords = { pairs: [], dropped: 0 };
+  for (const item of list) {
+    const entry = item as { word?: unknown; meaning?: unknown } | null;
+    const word = typeof entry?.word === 'string' ? squash(entry.word) : '';
+    const meaning = typeof entry?.meaning === 'string' ? squash(entry.meaning) : '';
+    const key = word.toLowerCase();
+    if (key && seen.has(key)) continue;
+    const inSource = key && new RegExp(`(^|[^a-z])${escapeRegExp(key)}($|[^a-z])`).test(source);
+    if (!inSource || !/[a-z]/i.test(word) || HANGUL.test(word) || word.length > 60 || !HANGUL.test(meaning) || meaning.length > 200) {
+      result.dropped += 1;
+      continue;
+    }
+    seen.add(key);
+    result.pairs.push({ word, meaning });
+  }
+  return result;
+}
+
+export async function extractWords(options: ExtractOptions): Promise<ExtractedWords> {
+  const raw = await requestJson({ ...options, timeoutMs: options.timeoutMs ?? 60_000 },buildExtractPrompt(options.text), EXTRACT_SCHEMA, 0.2);
+  return sanitizeExtracted(raw, options.text);
 }
