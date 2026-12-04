@@ -21,31 +21,6 @@
 - **기본 토익 단어 약 1,000개**와 **로그인·기기 간 동기화**는 DB·로그인 기능과 함께 추가할 예정입니다. 지금은 단어장의 "기본 토익" 필터, 설정의 "기본 토익 단어 사용" 토글, 로그인 버튼이 "준비 중"으로 표시되고 동작하지 않습니다.
 - 데이터 구조(`source: "toeic" | "user"`, `settings.useToeicWords`, `settings.seedVersion`)와 출제 대상 필터는 미리 들어가 있습니다.
 
-## 화면 미리보기
-
-> 예시 데이터로 며칠간 사용한 상황을 재현해 찍은 화면입니다. 예문과 AI 일괄 정리 결과는 Gemini 응답 형식에 맞춘 예시입니다.
-> 전체 화면은 [`docs/screenshots/`](docs/screenshots/)에 있습니다.
-
-| 홈 | 단어장 |
-| --- | --- |
-| ![홈](docs/screenshots/02-home.png) | ![단어장](docs/screenshots/03-words.png) |
-
-| 일괄 입력 AI 정리 (단어만 나열해도 뜻을 붙여 저장) |
-| --- |
-| ![일괄 입력 AI 정리](docs/screenshots/18-words-ai-bulk.png) |
-
-| 테스트 (정답) | 테스트 (오답) | 결과 |
-| --- | --- | --- |
-| ![정답](docs/screenshots/07-test-correct.png) | ![오답](docs/screenshots/08-test-wrong.png) | ![결과](docs/screenshots/09-test-result.png) |
-
-| 복습 알림 | 백업 | 설정 |
-| --- | --- | --- |
-| ![복습 알림](docs/screenshots/17-reminder-after-days.png) | ![백업](docs/screenshots/11-backup.png) | ![설정](docs/screenshots/13-settings.png) |
-
-| 내보낸 PDF | 모바일 홈 | 모바일 테스트 |
-| --- | --- | --- |
-| ![PDF](docs/screenshots/14-pdf-export.png) | ![모바일 홈](docs/screenshots/15-mobile-home.png) | ![모바일 테스트](docs/screenshots/16-mobile-test.png) |
-
 ## 실행
 
 Node.js 18.17 이상이 필요합니다.
@@ -148,7 +123,6 @@ storage/      IndexedDB 저장 계층 (Dexie): 스키마·마이그레이션, �
 lib/          출제·셔플, 간격 반복, 일괄 입력 파서, Gemini 호출(예문·단어 정리), CSV, PDF, 백업 형식, 알림
 public/       PWA manifest·서비스 워커·아이콘, PDF용 글꼴
 tests/        vitest 단위 테스트
-docs/         화면 캡처
 ```
 
 ## 라이선스 고지
