@@ -9,7 +9,7 @@ import { NavContext, type Nav, type TestMode } from './nav';
 import { SoonBadge } from './ui';
 import HomeView from './HomeView';
 import WordsView from './WordsView';
-import TestView from './TestView';
+import TestView, { type TestRun } from './TestView';
 import BackupView from './BackupView';
 import SettingsView from './SettingsView';
 
@@ -24,6 +24,8 @@ const NAV: { id: View; label: string; icon: typeof House }[] = [
 export default function App() {
   const [view, navigate] = useHashView();
   const [testRequest, setTestRequest] = useState<{ mode: TestMode; at: number } | null>(null);
+  // 진행 중인 회차는 다른 화면에 다녀와도 이어서 풀 수 있도록 여기서 보관한다.
+  const [run, setRun] = useState<TestRun | null>(null);
   const started = useRef(false);
 
   useEffect(() => {
@@ -70,7 +72,7 @@ export default function App() {
         <div className="mx-auto max-w-[1000px] px-5 py-8 pb-28 md:px-10 md:py-10">
           {view === 'home' && <HomeView />}
           {view === 'words' && <WordsView />}
-          {view === 'test' && <TestView request={testRequest} />}
+          {view === 'test' && <TestView run={run} setRun={setRun} request={testRequest} />}
           {view === 'backup' && <BackupView />}
           {view === 'settings' && <SettingsView />}
         </div>
