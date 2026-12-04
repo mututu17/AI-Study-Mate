@@ -71,7 +71,7 @@ function GeminiSection({ settings }: { settings: Settings }) {
     }
   };
 
-  return <Section icon={<KeyRound size={16} />} title="Gemini API (예문 생성)">
+  return <Section icon={<KeyRound size={16} />} title="Gemini API (예문 생성 · 일괄 입력 정리)">
     <label className="mb-1.5 block text-[11px] font-semibold text-slate-500" htmlFor="api-key">API 키 {settings.geminiApiKey && <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">저장됨 {maskKey(settings.geminiApiKey)}</span>}</label>
     <div className="flex gap-2">
       <div className="relative flex-1">

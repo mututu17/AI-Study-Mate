@@ -2,13 +2,15 @@
 
 import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Check, ChevronDown, ListPlus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ListPlus, LoaderCircle, Pencil, Plus, Search, Settings as SettingsIcon, Sparkles, Trash2, X } from 'lucide-react';
 import { useToday } from '@/lib/hooks';
-import { parseBulk } from '@/lib/parse';
 import { isDue, wrongRate } from '@/lib/srs';
+import { bulkAdd, type BulkAddResult } from '@/storage/bulk';
 import { db, type Word } from '@/storage/db';
-import { addWord, addWords, deleteWord, updateWord } from '@/storage/words';
+import { useSettings } from '@/storage/settings';
+import { addWord, deleteWord, updateWord } from '@/storage/words';
 import ExamplePanel, { ExampleButton } from './ExamplePanel';
+import { useNav } from './nav';
 import { Card, Heading, Notice, SoonBadge, WordStats, btn, inputBase, inputClass } from './ui';
 
 type SortKey = 'recent' | 'alpha' | 'wrong';
@@ -60,38 +62,89 @@ function AddWordForm() {
   </Card>;
 }
 
+const lineList = (lines: number[]) => `줄 ${lines.slice(0, 10).join(', ')}${lines.length > 10 ? ' …' : ''}`;
+
+/** 일괄 입력 결과 안내 문구 */
+function describeBulkResult(result: BulkAddResult): { tone: 'success' | 'error' | 'warn'; text: string } {
+  const parts: string[] = [];
+  const remainingLines = result.remaining ? result.remaining.split('\n').length : 0;
+  if (result.added) parts.push(`${result.added}개 추가했어요.`);
+  else if (!result.invalidLines.length && !result.error) parts.push('새로 추가한 단어가 없어요.');
+  if (result.aiAdded.length) parts.push(`그중 ${result.aiAdded.length}개는 Gemini가 정리했어요. 뜻이 맞는지 확인해 보세요.`);
+  if (result.skipped) parts.push(`이미 있는 단어 ${result.skipped}개 건너뜀.`);
+  if (result.aiEnabled && result.aiLines && !result.aiFound && !result.error) parts.push(`Gemini도 ${result.aiLines}줄에서 영어 단어를 찾지 못했어요.`);
+  if (result.dropped) parts.push(`입력에 없거나 뜻이 비어 있는 ${result.dropped}개는 Gemini 결과에서 뺐어요.`);
+  if (result.invalidLines.length) {
+    parts.push(result.added || result.skipped
+      ? `형식 오류 ${result.invalidLines.length}줄 건너뜀 (${lineList(result.invalidLines)}) — 입력칸에 남겨 뒀어요.`
+      : `형식을 알아볼 수 없어요 (${lineList(result.invalidLines)}).`);
+    parts.push('설정에 Gemini API 키를 넣으면 형식이 달라도 AI가 정리해 줘요.');
+  }
+  if (result.error) parts.push(`Gemini 정리 실패: ${result.error.message} 정리하지 못한 ${remainingLines}줄은 입력칸에 남겨 뒀어요.`);
+  const nothingSaved = !result.added && !result.skipped;
+  const tone = result.error || nothingSaved ? (result.added ? 'warn' : 'error')
+    : result.skipped || result.invalidLines.length || result.dropped ? 'warn' : 'success';
+  return { tone, text: parts.join(' ') };
+}
+
 function BulkAdd() {
+  const settings = useSettings();
+  const { navigate } = useNav();
+  const aiEnabled = !!settings?.geminiApiKey.trim();
   const [text, setText] = useState('');
   const [message, setMessage] = useState<{ tone: 'success' | 'error' | 'warn'; text: string } | null>(null);
+  const [result, setResult] = useState<BulkAddResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   const submit = async () => {
-    const parsed = parseBulk(text);
-    if (!parsed.pairs.length) {
-      setMessage({ tone: 'error', text: parsed.invalidLines.length ? `형식을 알아볼 수 없어요 (줄 ${parsed.invalidLines.slice(0, 10).join(', ')}).` : '추가할 단어를 붙여넣어 주세요.' });
-      return;
-    }
+    if (!text.trim()) { setResult(null); setMessage({ tone: 'error', text: '추가할 단어를 붙여넣어 주세요.' }); return; }
     setSaving(true);
+    setMessage(null);
+    setResult(null);
     try {
-      const { added, skipped } = await addWords(parsed.pairs);
-      const parts = [`${added}개 추가했어요.`];
-      if (skipped) parts.push(`이미 있는 단어 ${skipped}개 건너뜀.`);
-      if (parsed.invalidLines.length) parts.push(`형식 오류 ${parsed.invalidLines.length}줄 건너뜀 (줄 ${parsed.invalidLines.slice(0, 10).join(', ')}${parsed.invalidLines.length > 10 ? ' …' : ''}).`);
-      setMessage({ tone: skipped || parsed.invalidLines.length ? 'warn' : 'success', text: parts.join(' ') });
-      if (added || skipped) setText('');
+      const outcome = await bulkAdd(text, { onProgress: (done, total) => setProgress({ done, total }) });
+      setText(outcome.remaining);
+      setResult(outcome);
+      setMessage(describeBulkResult(outcome));
+    } catch {
+      setMessage({ tone: 'error', text: '저장하지 못했어요. 다시 시도해 주세요.' });
     } finally {
       setSaving(false);
+      setProgress(null);
     }
   };
 
+  const keyProblem = !!result?.error && ['no-key', 'auth', 'model'].includes(result.error.kind);
+
   return <Card>
-    <h2 className="mb-1 flex items-center gap-2 text-sm font-bold"><ListPlus size={16} className="text-indigo-600" /> 일괄 입력</h2>
-    <p className="mb-4 text-[11px] leading-relaxed text-slate-400">한 줄에 하나씩 붙여넣으세요. 구분자는 탭, -, :, 쉼표 순으로 인식하고 첫 번째 구분자만 써요.</p>
-    <textarea value={text} onChange={event => setText(event.target.value)} aria-label="일괄 입력" spellCheck={false}
-      placeholder={'allocate\t할당하다, 배분하다\nrevenue - 수익\nnegotiate: 협상하다'}
+    <h2 className="mb-1 flex items-center gap-2 text-sm font-bold">
+      <ListPlus size={16} className="text-indigo-600" /> 일괄 입력
+      {aiEnabled && <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-600"><Sparkles size={11} /> AI 정리</span>}
+    </h2>
+    <p className="mb-4 text-[11px] leading-relaxed text-slate-400">
+      {aiEnabled
+        ? '단어만 띄어쓰기로 나열하거나 형식이 제각각이어도 돼요. "단어 - 뜻"처럼 형식이 맞는 줄은 바로 저장하고, 나머지는 Gemini가 뜻을 붙여 정리해요.'
+        : <>한 줄에 하나씩 붙여넣으세요. 구분자는 탭, -, :, 쉼표 순으로 인식하고 첫 번째 구분자만 써요. <button type="button" onClick={() => navigate('settings')} className="font-semibold text-indigo-500 underline">설정</button>에 Gemini API 키를 넣으면 단어만 나열해도 AI가 정리해 줘요.</>}
+    </p>
+    <textarea value={text} onChange={event => setText(event.target.value)} readOnly={saving} aria-label="일괄 입력" spellCheck={false}
+      placeholder={aiEnabled ? 'allocate - 할당하다\nrevenue budget invoice deadline\nnegotiate 협상하다, carry out' : 'allocate\t할당하다, 배분하다\nrevenue - 수익\nnegotiate: 협상하다'}
       className={`${inputClass} h-[104px] resize-y font-mono text-[13px] leading-6`} />
-    <button onClick={submit} disabled={saving} className={`${btn.secondary} mt-2.5 w-full`}><ListPlus size={15} /> 일괄 추가</button>
-    {message && <div className="mt-3"><Notice tone={message.tone}>{message.text}</Notice></div>}
+    <button onClick={submit} disabled={saving} className={`${btn.secondary} mt-2.5 w-full`}>
+      {saving ? <LoaderCircle size={15} className="animate-spin" /> : <ListPlus size={15} />}
+      {saving ? (progress ? `Gemini가 정리하는 중… (${progress.done}/${progress.total})` : '저장하는 중…') : '일괄 추가'}
+    </button>
+    {message && <div className="mt-3"><Notice tone={message.tone}>
+      {message.text}
+      {keyProblem && <button type="button" onClick={() => navigate('settings')} className="ml-2 inline-flex items-center gap-1 font-bold underline"><SettingsIcon size={12} /> 설정으로 이동</button>}
+    </Notice></div>}
+    {!!result?.aiAdded.length && <div className="mt-3 rounded-xl border border-violet-100 bg-violet-50/40 px-3.5 py-2.5">
+      <div className="mb-1.5 flex items-center gap-1 text-[11px] font-bold text-violet-600"><Sparkles size={12} /> Gemini가 정리한 단어</div>
+      <ul className="max-h-40 space-y-0.5 overflow-y-auto text-xs">
+        {result.aiAdded.map(item => <li key={item.word}><span className="font-semibold text-slate-700">{item.word}</span> <span className="text-slate-500">{item.meaning}</span></li>)}
+      </ul>
+      <p className="mt-1.5 text-[10px] text-slate-400">뜻이 다르면 아래 목록에서 연필 아이콘으로 고칠 수 있어요.</p>
+    </div>}
   </Card>;
 }
 

@@ -56,3 +56,59 @@ export function parseBulk(text: string): BulkParseResult {
   });
   return result;
 }
+
+export interface BulkPlan {
+  /** 형식이 분명해 바로 저장할 줄 (영어 단어 + 한글 뜻) */
+  pairs: { word: string; meaning: string; line: number }[];
+  /** 형식이 맞지 않거나 애매해서 AI에 맡길 줄 (단어만 나열, 구분자 없음, 뜻에 한글이 없음 등) */
+  unclear: { line: number; text: string }[];
+}
+
+/** AI 정리를 쓸 수 있을 때의 분류. 형식이 분명한 줄만 바로 저장하고 나머지는 AI에 맡긴다. */
+export function planBulk(text: string): BulkPlan {
+  const plan: BulkPlan = { pairs: [], unclear: [] };
+  text.split(/\r\n|\r|\n/).forEach((line, index) => {
+    if (!line.trim()) return;
+    const pair = parseLine(line);
+    if (pair && HANGUL.test(pair.meaning) && !HANGUL.test(pair.word)) plan.pairs.push({ ...pair, line: index + 1 });
+    else plan.unclear.push({ line: index + 1, text: line.trim() });
+  });
+  return plan;
+}
+
+export interface LineChunk {
+  text: string;
+  /** 이 묶음에 들어간 원래 줄 번호 */
+  lines: number[];
+}
+
+/** 한 번에 보낼 분량(글자 수)으로 줄을 묶는다. 한 줄이 너무 길면 공백에서 나눈다. */
+export function chunkLines(lines: { line: number; text: string }[], maxChars: number): LineChunk[] {
+  const chunks: LineChunk[] = [];
+  let current: LineChunk = { text: '', lines: [] };
+  const flush = () => { if (current.text) chunks.push(current); current = { text: '', lines: [] }; };
+  for (const { line, text } of lines) {
+    for (const piece of splitLong(text, maxChars)) {
+      if (current.text && current.text.length + 1 + piece.length > maxChars) flush();
+      current.text = current.text ? `${current.text}\n${piece}` : piece;
+      if (!current.lines.includes(line)) current.lines.push(line);
+    }
+  }
+  flush();
+  return chunks;
+}
+
+function splitLong(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text];
+  const pieces: string[] = [];
+  let current = '';
+  for (const token of text.split(/\s+/)) {
+    for (let start = 0; start < token.length; start += maxChars) {
+      const part = token.slice(start, start + maxChars);
+      if (current && current.length + 1 + part.length > maxChars) { pieces.push(current); current = ''; }
+      current = current ? `${current} ${part}` : part;
+    }
+  }
+  if (current) pieces.push(current);
+  return pieces;
+}
