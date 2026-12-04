@@ -126,7 +126,7 @@ export default function App() {
           {view === 'settings' && <SettingsView />}
         </div>
         <nav className="fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 gap-0.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-xl backdrop-blur lg:hidden">
-          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[10px] font-semibold ${view === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
+          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex min-w-[56px] flex-col items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold ${view === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
         </nav>
       </main>
       {reminder && <ReminderModal reminder={reminder} onClose={() => setReminder(null)} onReview={() => { setReminder(null); nav.startTest('review'); }} />}
