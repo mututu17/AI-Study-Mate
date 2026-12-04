@@ -3,6 +3,8 @@
 내가 등록한 영단어로 객관식 테스트를 반복하는 **브라우저 전용** 단어 학습 앱입니다.
 서버·DB 없이 모든 데이터는 사용자 브라우저(IndexedDB)에 저장되고, 외부 호출은 예문 생성용 Gemini API 하나뿐입니다.
 
+**바로 사용하기: https://mututu17.github.io/AI-Study-Mate/**
+
 ## 주요 기능
 
 - **단어 등록**: 단어 + 뜻 입력 후 Enter로 즉시 저장, 여러 줄 일괄 입력(구분자: 탭 → `-` → `:` → 쉼표, 첫 구분자만 사용), 중복 단어는 건너뛰고 알려 줌
@@ -62,7 +64,7 @@ npm run preview    # out/ 미리보기
 3. 모델 기본값은 `gemini-3.5-flash-lite`이고 설정에서 바꿀 수 있습니다.
 
 > **키 보호를 꼭 설정하세요.** 키가 브라우저에 저장되므로, Google Cloud 콘솔(API 및 서비스 → 사용자 인증 정보 → 해당 키)에서
-> - **애플리케이션 제한사항 → HTTP 리퍼러**에 배포 주소(예: `https://<사용자>.github.io/*`)와 개발 주소(`http://localhost:3000/*`)만 허용하고,
+> - **애플리케이션 제한사항 → HTTP 리퍼러**에 배포 주소(`https://mututu17.github.io/*`)와 개발 주소(`http://localhost:3000/*`)만 허용하고,
 > - **API 제한사항**을 Generative Language API로 좁히고, AI Studio에서 **사용 한도(할당량·예산)**를 걸어 두세요.
 >
 > 공용 PC에서는 사용 후 설정에서 **키 삭제**를 누르세요.
@@ -110,7 +112,8 @@ npm run preview    # out/ 미리보기
 `.github/workflows/deploy.yml`이 `main`에 푸시될 때 테스트 → 정적 빌드 → GitHub Pages 배포를 수행합니다.
 
 1. 저장소 **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 바꿉니다.
-2. `main`에 푸시하면 `https://<사용자>.github.io/<저장소이름>/`에 배포됩니다.
+2. `main`에 푸시하면 https://mututu17.github.io/AI-Study-Mate/ 에 배포됩니다. 저장소를 포크했다면 `https://<사용자>.github.io/<저장소이름>/`이 됩니다.
+3. 진행 상황은 **Actions** 탭의 "Deploy to GitHub Pages"에서 확인합니다. 코드 변경 없이 다시 배포하려면 같은 화면의 **Run workflow**를 누릅니다.
 
 다른 정적 호스팅에 올릴 때는 `npm run build` 후 `out/` 폴더를 올리면 됩니다. 하위 경로에 배포한다면 `NEXT_PUBLIC_BASE_PATH=/경로`로 빌드하세요.
 
