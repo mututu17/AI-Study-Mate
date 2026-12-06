@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronRight, CalendarClock, ListChecks, Play, RotateCcw, Square, Trophy, X } from 'lucide-react';
+import { Check, ChevronRight, CalendarClock, Folder as FolderIcon, ListChecks, Play, RotateCcw, Square, Trophy, X } from 'lucide-react';
 import { useToday } from '@/lib/hooks';
 import { MIN_WORDS_FOR_TEST, buildQuestions, pickWords, shuffle, type Question } from '@/lib/quiz';
 import { todayStr } from '@/lib/srs';
+import { db } from '@/storage/db';
+import { listFolders } from '@/storage/folders';
 import { createSession } from '@/storage/sessions';
 import { getSettings, setSetting, useSettings, type Direction } from '@/storage/settings';
-import { getDueWords, getTestableWords, recordAnswer } from '@/storage/words';
+import { getDueWords, getTestableWords, recordAnswer, type Scope } from '@/storage/words';
 import ExamplePanel, { ExampleButton } from './ExamplePanel';
 import { useNav, type TestMode } from './nav';
 import { Card, Heading, Notice, btn } from './ui';
@@ -18,6 +20,9 @@ export type RunMode = TestMode | 'retry';
 export interface TestRun {
   sessionId: string;
   mode: RunMode;
+  /** 출제 범위 단어장 id (null이면 모든 단어장) */
+  scope: Scope;
+  scopeName: string;
   questions: Question[];
   index: number;
   picks: (number | null)[];
@@ -36,23 +41,35 @@ export default function TestView({ run, setRun, request }: Props) {
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const handledRequest = useRef<number | null>(null);
+  /** 바로 전 회차의 첫 문제 단어. 새 회차가 같은 단어로 시작하지 않게 한다. */
+  const lastFirst = useRef<string | null>(null);
 
-  const start = useCallback(async (mode: RunMode, retryIds: string[] = []) => {
+  /** scope: 이 단어장 안에서만 출제한다(null이면 모든 단어장). */
+  const start = useCallback(async (mode: RunMode, scope: Scope, retryIds: string[] = []) => {
     setError('');
     setStarting(true);
     try {
       const settings = await getSettings();
       const today = todayStr();
-      const candidates = await getTestableWords(settings.useToeicWords);
-      if (candidates.length < MIN_WORDS_FOR_TEST) { setError(`단어를 ${MIN_WORDS_FOR_TEST}개 이상 등록해야 테스트를 시작할 수 있어요.`); return; }
-      const targets =
-        mode === 'review' ? shuffle((await getDueWords(today, settings.useToeicWords)).slice(0, settings.questionsPerTest)) :
-        mode === 'retry' ? shuffle(candidates.filter(word => retryIds.includes(word.id))) :
-        pickWords(candidates, settings.questionsPerTest, today);
-      if (!targets.length) { setError(mode === 'review' ? '오늘 복습할 단어가 없어요.' : '출제할 단어가 없어요.'); return; }
-      const questions = buildQuestions(targets, candidates, settings.direction, settings.choices);
+      const folder = scope ? await db.folders.get(scope) : undefined;
+      if (scope && !folder) { setError('단어장을 찾을 수 없어요. 출제 범위를 다시 골라 주세요.'); return; }
+      const all = await getTestableWords(settings.useToeicWords);
+      if (all.length < MIN_WORDS_FOR_TEST) { setError(`단어를 ${MIN_WORDS_FOR_TEST}개 이상 등록해야 테스트를 시작할 수 있어요.`); return; }
+      const inScope = scope ? all.filter(word => word.folderId === scope) : all;
+      if (!inScope.length) { setError('이 단어장에는 단어가 없어요. 단어를 넣거나 다른 단어장을 골라 주세요.'); return; }
+      // 문제 순서는 매번 무작위(추가한 순서·알파벳순으로 나오지 않음).
+      let targets =
+        mode === 'review' ? shuffle((await getDueWords(today, settings.useToeicWords, scope)).slice(0, settings.questionsPerTest)) :
+        mode === 'retry' ? shuffle(all.filter(word => retryIds.includes(word.id))) :
+        pickWords(inScope, settings.questionsPerTest, today);
+      if (targets.length > 1 && targets[0].id === lastFirst.current) targets = [...targets.slice(1), targets[0]];
+      lastFirst.current = targets[0]?.id ?? null;
+      if (!targets.length) { setError(mode === 'review' ? (scope ? '이 단어장에는 오늘 복습할 단어가 없어요.' : '오늘 복습할 단어가 없어요.') : '출제할 단어가 없어요.'); return; }
+      // 오답 보기도 같은 단어장에서 고른다. 단어장이 작아 보기가 모자라면 다른 단어장의 단어를 섞는다.
+      const distractors = inScope.length > settings.choices ? inScope : all;
+      const questions = buildQuestions(targets, distractors, settings.direction, settings.choices);
       const session = await createSession();
-      setRun({ sessionId: session.id, mode, questions, index: 0, picks: questions.map(() => null), finished: false });
+      setRun({ sessionId: session.id, mode, scope, scopeName: folder?.name ?? '모든 단어장', questions, index: 0, picks: questions.map(() => null), finished: false });
     } catch (cause) {
       console.error(cause);
       setError('테스트를 시작하지 못했어요. 다시 시도해 주세요.');
@@ -65,29 +82,47 @@ export default function TestView({ run, setRun, request }: Props) {
   useEffect(() => {
     if (!request || handledRequest.current === request.at) return;
     handledRequest.current = request.at;
-    void start(request.mode);
+    // 배너·알림의 "지금 복습하기"는 모든 단어장의 복습 단어를 낸다.
+    void start(request.mode, null);
   }, [request, start]);
 
   return <>
     <Heading icon={<ListChecks size={19} />} title="객관식 테스트" subtitle="등록한 단어 안에서 매번 새로 섞어 출제해요. 횟수 제한 없이 반복할 수 있어요." />
     {error && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
     {!run ? <StartPanel onStart={start} starting={starting} /> :
-      run.finished ? <ResultPanel run={run} onRetry={ids => start('retry', ids)} onNew={() => start('normal')} onClose={() => setRun(null)} starting={starting} /> :
+      run.finished ? <ResultPanel run={run} onRetry={ids => start('retry', run.scope, ids)} onNew={() => start('normal', run.scope)} onClose={() => setRun(null)} starting={starting} /> :
       <QuestionPanel run={run} setRun={setRun} onError={setError} />}
   </>;
 }
 
-function StartPanel({ onStart, starting }: { onStart: (mode: RunMode) => void; starting: boolean }) {
+function StartPanel({ onStart, starting }: { onStart: (mode: RunMode, scope: Scope) => void; starting: boolean }) {
   const settings = useSettings();
   const today = useToday();
   const { navigate } = useNav();
   const useToeic = settings?.useToeicWords ?? false;
-  const testable = useLiveQuery(() => getTestableWords(useToeic).then(words => words.length), [useToeic]);
-  const due = useLiveQuery(() => getDueWords(today, useToeic).then(words => words.length), [today, useToeic], 0);
-  const enough = (testable ?? 0) >= MIN_WORDS_FOR_TEST;
+  const folders = useLiveQuery(listFolders, []);
+  // 저장된 범위가 지워진 단어장이면 모든 단어장으로 본다.
+  const scope: Scope = settings?.testScope && folders?.some(folder => folder.id === settings.testScope) ? settings.testScope : null;
+  const totalTestable = useLiveQuery(() => getTestableWords(useToeic).then(words => words.length), [useToeic]);
+  const testable = useLiveQuery(() => getTestableWords(useToeic, scope).then(words => words.length), [useToeic, scope]);
+  const due = useLiveQuery(() => getDueWords(today, useToeic, scope).then(words => words.length), [today, useToeic, scope], 0);
+  const counts = useLiveQuery(async () => {
+    const map = new Map<string, number>();
+    for (const word of await getTestableWords(useToeic)) map.set(word.folderId, (map.get(word.folderId) ?? 0) + 1);
+    return map;
+  }, [useToeic]);
+  const enough = (totalTestable ?? 0) >= MIN_WORDS_FOR_TEST && (testable ?? 0) > 0;
   const directions: [Direction, string][] = [['en2ko', '영어 → 뜻'], ['ko2en', '뜻 → 영어'], ['mixed', '섞기']];
 
   return <Card className="mx-auto max-w-[640px]">
+    <div className="mb-5">
+      <label htmlFor="test-scope" className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400"><FolderIcon size={13} /> 출제 범위 (단어장)</label>
+      <select id="test-scope" value={scope ?? ''} onChange={event => setSetting('testScope', event.target.value || null)} className="w-full rounded-xl border border-slate-200 bg-[#fbfcfe] px-3.5 py-2.5 text-sm font-semibold text-slate-700 outline-none focus:border-indigo-300 focus:ring-4 focus:ring-indigo-50">
+        {folders?.map(folder => <option key={folder.id} value={folder.id}>{folder.name} ({counts?.get(folder.id) ?? 0}개)</option>)}
+        <option value="">모든 단어장 ({totalTestable ?? 0}개)</option>
+      </select>
+      <p className="mt-1.5 text-[11px] text-slate-400">고른 단어장 안의 단어만 문제로 나와요.</p>
+    </div>
     <div className="grid grid-cols-3 gap-3 text-center">
       <div className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-slate-400">출제 대상</div><div className="mt-1 text-lg font-extrabold">{testable ?? '-'}개</div></div>
       <div className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-slate-400">회차당 문제</div><div className="mt-1 text-lg font-extrabold">{settings ? Math.min(settings.questionsPerTest, testable ?? 0) : '-'}개</div></div>
@@ -101,10 +136,12 @@ function StartPanel({ onStart, starting }: { onStart: (mode: RunMode) => void; s
       </div>
       <p className="mt-2 text-[11px] text-slate-400">문제 수와 보기 수는 <button onClick={() => navigate('settings')} className="font-semibold text-indigo-600 underline-offset-2 hover:underline">설정</button>에서 바꿀 수 있어요.</p>
     </div>
-    {!enough && testable !== undefined && <div className="mt-5"><Notice tone="warn">단어를 {MIN_WORDS_FOR_TEST}개 이상 등록하면 테스트를 시작할 수 있어요. (지금 {testable}개) <button onClick={() => navigate('words')} className="ml-1 font-bold underline">단어 추가하기</button></Notice></div>}
+    {!enough && totalTestable !== undefined && testable !== undefined && <div className="mt-5"><Notice tone="warn">{totalTestable < MIN_WORDS_FOR_TEST
+      ? <>단어를 {MIN_WORDS_FOR_TEST}개 이상 등록하면 테스트를 시작할 수 있어요. (지금 {totalTestable}개)</>
+      : <>이 단어장에는 단어가 없어요.</>} <button onClick={() => navigate('words', scope)} className="ml-1 font-bold underline">단어 추가하기</button></Notice></div>}
     <div className="mt-6 flex flex-wrap gap-2">
-      <button onClick={() => onStart('normal')} disabled={!enough || starting} className={`${btn.primary} flex-1 py-3 text-sm`}><Play size={16} /> 테스트 시작</button>
-      {due > 0 && <button onClick={() => onStart('review')} disabled={!enough || starting} className={`${btn.secondary} py-3`}><CalendarClock size={15} /> 오늘 복습 {due}개</button>}
+      <button onClick={() => onStart('normal', scope)} disabled={!enough || starting} className={`${btn.primary} flex-1 py-3 text-sm`}><Play size={16} /> 테스트 시작</button>
+      {due > 0 && <button onClick={() => onStart('review', scope)} disabled={!enough || starting} className={`${btn.secondary} py-3`}><CalendarClock size={15} /> 오늘 복습 {due}개</button>}
     </div>
   </Card>;
 }
@@ -157,7 +194,7 @@ function QuestionPanel({ run, setRun, onError }: { run: TestRun; setRun: Props['
 
   return <div className="mx-auto max-w-[720px]">
     <div className="mb-3 flex items-center justify-between text-xs">
-      <span className="font-semibold text-slate-500">{MODE_LABEL[run.mode]} · <b className="text-slate-800">{run.index + 1}</b> / {total}</span>
+      <span className="font-semibold text-slate-500">{MODE_LABEL[run.mode]} · {run.scopeName} · <b className="text-slate-800">{run.index + 1}</b> / {total}</span>
       <button onClick={() => setRun(previous => previous && { ...previous, finished: true })} className={btn.ghost}><Square size={13} /> 그만 풀기</button>
     </div>
     <div className="mb-6 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${progress}%` }} /></div>
@@ -200,7 +237,7 @@ function ResultPanel({ run, onRetry, onNew, onClose, starting }: { run: TestRun;
   return <div className="mx-auto max-w-[720px] space-y-4">
     <Card className="text-center">
       <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Trophy size={26} /></div>
-      <div className="text-[11px] font-bold uppercase tracking-widest text-indigo-500">{MODE_LABEL[run.mode]} 완료</div>
+      <div className="text-[11px] font-bold uppercase tracking-widest text-indigo-500">{MODE_LABEL[run.mode]} 완료 · {run.scopeName}</div>
       <div className="mx-auto my-5 flex max-w-sm items-center justify-center gap-10 rounded-2xl bg-[#f8f9fd] p-5">
         <div><div className="text-3xl font-extrabold text-indigo-600">{percent}%</div><div className="mt-1 text-[11px] text-slate-400">정답률</div></div>
         <div className="h-10 w-px bg-slate-200" />

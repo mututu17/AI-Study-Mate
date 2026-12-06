@@ -3,7 +3,7 @@ import { buildQuestion, buildQuestions, pickWords, shuffle } from '@/lib/quiz';
 import { createWord } from '@/storage/words';
 import type { Word } from '@/storage/db';
 
-const make = (count: number) => Array.from({ length: count }, (_, i) => createWord(`word${i}`, `뜻${i}`));
+const make = (count: number) => Array.from({ length: count }, (_, i) => createWord(`word${i}`, `뜻${i}`, 'folder-1'));
 
 describe('셔플과 출제', () => {
   it('Fisher–Yates: 원소는 그대로, 원본은 바뀌지 않음', () => {
@@ -29,7 +29,7 @@ describe('셔플과 출제', () => {
     const due: Word = { ...words[0], studyCount: 3, wrongCount: 0, nextReviewAt: '2026-12-01' };
     const weak: Word = { ...words[1], studyCount: 4, wrongCount: 3, nextReviewAt: '2026-12-10' };
     const studied: Word[] = words.slice(2).map(word => ({ ...word, studyCount: 5, nextReviewAt: '2026-12-10' }));
-    const fresh = createWord('fresh', '새 단어');
+    const fresh = createWord('fresh', '새 단어', 'folder-1');
     for (let i = 0; i < 20; i++) {
       const picked = pickWords([...studied, fresh, weak, due], 3, '2026-12-04');
       expect(new Set(picked.map(word => word.word))).toEqual(new Set(['word0', 'word1', 'fresh']));
@@ -39,8 +39,8 @@ describe('셔플과 출제', () => {
 
 describe('보기 생성', () => {
   it('정답 1개 + 오답 보기 N개, 정답과 같은 뜻의 단어는 보기에서 제외', () => {
-    const target = createWord('big', '큰');
-    const same = createWord('large', '큰');
+    const target = createWord('big', '큰', 'folder-1');
+    const same = createWord('large', '큰', 'folder-1');
     const others = make(10);
     for (let i = 0; i < 30; i++) {
       const question = buildQuestion(target, [target, same, ...others], 'en2ko', 4);
@@ -52,8 +52,8 @@ describe('보기 생성', () => {
   });
 
   it('뜻→영어: 보기는 영어 단어, 같은 뜻 단어 제외', () => {
-    const target = createWord('big', '큰');
-    const same = createWord('large', '큰');
+    const target = createWord('big', '큰', 'folder-1');
+    const same = createWord('large', '큰', 'folder-1');
     const question = buildQuestion(target, [target, same, ...make(5)], 'ko2en', 3);
     expect(question.prompt).toBe('큰');
     expect(question.options[question.answerIndex]).toBe('big');

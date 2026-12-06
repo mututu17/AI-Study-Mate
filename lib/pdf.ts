@@ -23,7 +23,7 @@ const COLUMNS = [
   { title: '오답', width: 45, align: 'right' },
   { title: '다음 복습일', width: CONTENT_WIDTH - 415, align: 'left' }
 ] as const;
-const SIZE = { title: 18, meta: 8.5, header: 8.5, body: 9.5, example: 8 };
+const SIZE = { title: 18, meta: 8.5, header: 8.5, body: 9.5, example: 8, folder: 11 };
 const LINE = { body: 13, example: 11 };
 const PAD = 5;
 /** 본문이 내려올 수 있는 가장 아래 위치 (쪽 번호 자리 확보) */
@@ -116,13 +116,33 @@ export async function buildPdf(payload: BackupPayload, fontBytes: ArrayBuffer | 
   text(page, '내 단어장', MARGIN, y, SIZE.title);
   y -= SIZE.title + 8;
   const date = payload.exported_at.slice(0, 10);
-  text(page, `내보낸 날짜 ${date} · 단어 ${payload.words.length}개${options.includeExamples ? ' · 예문 포함' : ''}`, MARGIN, y, SIZE.meta, COLOR.muted);
+  const folderTotal = payload.folders?.length ?? new Set(payload.words.map(record => record.folder)).size;
+  text(page, `내보낸 날짜 ${date} · 단어장 ${folderTotal}개 · 단어 ${payload.words.length}개${options.includeExamples ? ' · 예문 포함' : ''}`, MARGIN, y, SIZE.meta, COLOR.muted);
   y -= SIZE.meta + 4;
   text(page, '이 PDF에는 복원용 데이터가 들어 있어 AI Study Mate의 백업 화면에서 다시 불러올 수 있어요.', MARGIN, y, SIZE.meta, COLOR.muted);
   y -= SIZE.meta + 14;
   drawHeaderRow();
 
-  payload.words.forEach((record: BackupRecord, index) => {
+  // 단어장별로 모아 제목을 단다. (내보낼 때 단어장 순서대로 정렬되어 있다)
+  const folderCounts = new Map<string, number>();
+  for (const record of payload.words) folderCounts.set(record.folder ?? '', (folderCounts.get(record.folder ?? '') ?? 0) + 1);
+  let currentFolder: string | null | undefined;
+  let stripe = 0;
+  const FOLDER_HEIGHT = SIZE.folder + 12;
+
+  payload.words.forEach((record: BackupRecord) => {
+    const folderChanged = record.folder !== currentFolder && folderCounts.size > 0;
+    if (folderChanged) {
+      // 단어장 제목과 첫 단어 행이 다른 페이지로 갈라지지 않게 한다.
+      if (y - FOLDER_HEIGHT - (SIZE.body + PAD * 2 + LINE.body) < BOTTOM) newPage();
+      y -= 6;
+      text(page, `${record.folder ?? '단어장 없음'} · ${folderCounts.get(record.folder ?? '')}개`, MARGIN + PAD, y, SIZE.folder, COLOR.accent);
+      y -= FOLDER_HEIGHT - 6;
+      page.drawLine({ start: { x: MARGIN, y: y + 3 }, end: { x: MARGIN + CONTENT_WIDTH, y: y + 3 }, thickness: 0.8, color: COLOR.accent });
+      currentFolder = record.folder;
+      stripe = 0;
+    }
+    const index = stripe++;
     const cells = [
       wrapText(record.word, font, SIZE.body, COLUMNS[0].width - PAD * 2),
       wrapText(record.meaning, font, SIZE.body, COLUMNS[1].width - PAD * 2),

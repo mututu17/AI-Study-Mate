@@ -6,6 +6,8 @@ import { ensureExample, generateAndSaveExample } from '@/storage/examples';
 import { setSetting } from '@/storage/settings';
 import { addWord } from '@/storage/words';
 
+const F = { newFolderName: '테스트 단어장' };
+
 const okResponse = (sentence: string, translation = '번역') => new Response(JSON.stringify({
   candidates: [{ content: { parts: [{ text: JSON.stringify({ sentence, translation }) }] } }]
 }), { status: 200 });
@@ -48,7 +50,7 @@ describe('예문 저장', () => {
   });
 
   it('두 번째 "예문 보기"는 API 호출 없이 저장된 예문을 쓴다', async () => {
-    const added = await addWord('allocate', '할당하다');
+    const added = await addWord('allocate', '할당하다', F);
     if (!added.ok) throw new Error();
     const fetchImpl = vi.fn(async () => okResponse('We allocate funds.'));
     expect(await ensureExample(added.word.id, fetchImpl)).toBe(true);
@@ -58,7 +60,7 @@ describe('예문 저장', () => {
   });
 
   it('동시에 여러 번 눌러도 한 번만 호출하고, "하나 더"는 덮어쓰지 않고 추가한다', async () => {
-    const added = await addWord('allocate', '할당하다');
+    const added = await addWord('allocate', '할당하다', F);
     if (!added.ok) throw new Error();
     let n = 0;
     const fetchImpl = vi.fn(async () => okResponse(`Sentence ${++n} allocate.`));
@@ -72,7 +74,7 @@ describe('예문 저장', () => {
   });
 
   it('실패하면 아무것도 저장하지 않는다 (오류·중복 문장)', async () => {
-    const added = await addWord('allocate', '할당하다');
+    const added = await addWord('allocate', '할당하다', F);
     if (!added.ok) throw new Error();
     await expect(generateAndSaveExample(added.word.id, vi.fn(async () => new Response('{}', { status: 429 })))).rejects.toBeInstanceOf(GeminiError);
     expect(await db.examples.count()).toBe(0);

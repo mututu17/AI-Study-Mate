@@ -1,4 +1,5 @@
-import { db, SCHEMA_VERSION, type Example, type Word, type WordSource } from '@/storage/db';
+import { db, DEFAULT_FOLDER_NAME, SCHEMA_VERSION, folderNameKey, type Example, type Folder, type Word, type WordSource } from '@/storage/db';
+import { MAX_FOLDER_NAME, cleanFolderName } from '@/storage/folders';
 import { normalizeWord } from '@/storage/words';
 import { uuid } from './id';
 import { normalizeSentence } from './gemini';
@@ -9,11 +10,12 @@ import { MAX_LEVEL, isDateStr, parseDateStr, toDateStr } from './srs';
  * 내보내기·불러오기 공통 형식.
  * CSV 한 행 = 단어 하나, PDF에는 같은 내용을 JSON으로 숨겨 넣는다.
  * 테스트 회차 기록(sessions)은 담지 않는다(단어별 통계만 복원 대상).
+ * schema_version 2부터 단어마다 단어장(folder) 이름이 들어간다. 1 버전 파일의 단어는 '기본 단어장'으로 들어간다.
  */
 
 export const APP_ID = 'ai-study-mate-vocab';
 
-export const CSV_COLUMNS = ['schema_version', 'word', 'meaning', 'source', 'study_count', 'wrong_count', 'level', 'next_review_at', 'last_studied_at', 'created_at', 'examples_json'] as const;
+export const CSV_COLUMNS = ['schema_version', 'word', 'meaning', 'folder', 'source', 'study_count', 'wrong_count', 'level', 'next_review_at', 'last_studied_at', 'created_at', 'examples_json'] as const;
 
 export interface BackupExample {
   sentence: string;
@@ -23,6 +25,8 @@ export interface BackupExample {
 export interface BackupRecord {
   word: string;
   meaning: string;
+  /** 단어장 이름. 없으면(예전 파일·단순 목록) 불러올 때 '기본 단어장' */
+  folder: string | null;
   source: WordSource;
   study_count: number;
   wrong_count: number;
@@ -33,23 +37,35 @@ export interface BackupRecord {
   examples: BackupExample[];
 }
 
+export interface BackupFolder {
+  name: string;
+  created_at: string | null;
+}
+
 export interface BackupPayload {
   app: typeof APP_ID;
   schema_version: number;
   exported_at: string;
+  /** 단어장 목록 (빈 단어장도 복원하기 위해 따로 담는다) */
+  folders?: BackupFolder[];
   words: BackupRecord[];
 }
 
 /* ───────── 내보내기 ───────── */
 
-export function toRecords(words: Word[], examples: Example[]): BackupRecord[] {
+/** 단어장 순서(만든 순) → 단어 추가 순으로 정렬해 단어장별로 모아 둔다. */
+export function toRecords(words: Word[], examples: Example[], folders: Folder[] = []): BackupRecord[] {
   const byWord = new Map<string, Example[]>();
   for (const example of [...examples].sort((a, b) => a.createdAt - b.createdAt)) {
     byWord.set(example.wordId, [...(byWord.get(example.wordId) ?? []), example]);
   }
-  return [...words].sort((a, b) => a.createdAt - b.createdAt).map(word => ({
+  const folderOrder = new Map([...folders].sort((a, b) => a.createdAt - b.createdAt).map((folder, index) => [folder.id, index]));
+  const folderName = new Map(folders.map(folder => [folder.id, folder.name]));
+  const order = (word: Word) => folderOrder.get(word.folderId) ?? Number.MAX_SAFE_INTEGER;
+  return [...words].sort((a, b) => order(a) - order(b) || a.createdAt - b.createdAt).map(word => ({
     word: word.word,
     meaning: word.meaning,
+    folder: folderName.get(word.folderId) ?? null,
     source: word.source,
     study_count: word.studyCount,
     wrong_count: word.wrongCount,
@@ -61,23 +77,27 @@ export function toRecords(words: Word[], examples: Example[]): BackupRecord[] {
   }));
 }
 
-export async function collectRecords(): Promise<BackupRecord[]> {
-  const [words, examples] = await Promise.all([db.words.toArray(), db.examples.toArray()]);
-  return toRecords(words, examples);
+export const toBackupFolders = (folders: Folder[]): BackupFolder[] =>
+  [...folders].sort((a, b) => a.createdAt - b.createdAt).map(folder => ({ name: folder.name, created_at: toDateStr(folder.createdAt) }));
+
+/** 내보낼 단어 기록과 단어장 목록 */
+export async function collectBackup(): Promise<{ records: BackupRecord[]; folders: BackupFolder[] }> {
+  const [words, examples, folders] = await Promise.all([db.words.toArray(), db.examples.toArray(), db.folders.toArray()]);
+  return { records: toRecords(words, examples, folders), folders: toBackupFolders(folders) };
 }
 
 /** UTF-8 BOM 포함(엑셀 한글 깨짐 방지) RFC 4180 CSV */
 export function recordsToCsv(records: BackupRecord[]): string {
   const rows = records.map(record => [
-    SCHEMA_VERSION, record.word, record.meaning, record.source, record.study_count, record.wrong_count, record.level,
+    SCHEMA_VERSION, record.word, record.meaning, record.folder ?? '', record.source, record.study_count, record.wrong_count, record.level,
     record.next_review_at ?? '', record.last_studied_at ?? '', record.created_at ?? '',
     record.examples.length ? JSON.stringify(record.examples) : ''
   ]);
   return UTF8_BOM + toCsv([[...CSV_COLUMNS], ...rows]);
 }
 
-export function buildPayload(records: BackupRecord[], now = new Date()): BackupPayload {
-  return { app: APP_ID, schema_version: SCHEMA_VERSION, exported_at: now.toISOString(), words: records };
+export function buildPayload(records: BackupRecord[], folders: BackupFolder[] = [], now = new Date()): BackupPayload {
+  return { app: APP_ID, schema_version: SCHEMA_VERSION, exported_at: now.toISOString(), folders, words: records };
 }
 
 export const exportFileName = (extension: 'csv' | 'pdf', now = new Date()) => `vocab-${toDateStr(now)}.${extension}`;
@@ -101,6 +121,8 @@ export interface ParsedFile {
   issues: ParseIssue[];
   /** 오류 위치 표기: CSV는 '줄', PDF는 '항목' */
   unit: '줄' | '항목';
+  /** 파일에 따로 적힌 단어장 목록 (PDF 데이터). 빈 단어장도 복원한다 */
+  folders: BackupFolder[];
 }
 
 const SIMPLE_WORD_HEADERS = ['word', '단어', '영어', '영단어', 'english'];
@@ -140,6 +162,13 @@ function readText(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : typeof value === 'number' ? String(value) : '';
 }
 
+function readFolder(value: unknown): string | null {
+  const name = cleanFolderName(readText(value));
+  if (!name) return null;
+  if (name.length > MAX_FOLDER_NAME) throw new Error(`단어장 이름은 ${MAX_FOLDER_NAME}자까지 쓸 수 있어요`);
+  return name;
+}
+
 /** 행 하나를 검증해 BackupRecord로 만든다. 잘못되면 이유를 담은 Error를 던진다. */
 export function validateRecord(raw: Record<string, unknown>, kind: 'full' | 'simple'): BackupRecord {
   const word = readText(raw.word);
@@ -147,7 +176,7 @@ export function validateRecord(raw: Record<string, unknown>, kind: 'full' | 'sim
   if (!word) throw new Error('단어가 비어 있어요');
   if (!meaning) throw new Error('뜻이 비어 있어요');
   if (kind === 'simple') {
-    return { word, meaning, source: 'user', study_count: 0, wrong_count: 0, level: 0, next_review_at: null, last_studied_at: null, created_at: null, examples: [] };
+    return { word, meaning, folder: null, source: 'user', study_count: 0, wrong_count: 0, level: 0, next_review_at: null, last_studied_at: null, created_at: null, examples: [] };
   }
   const version = raw.schema_version === undefined || raw.schema_version === '' ? SCHEMA_VERSION : readCount(raw.schema_version, 'schema_version');
   if (version < 1 || version > SCHEMA_VERSION) throw new Error(`지원하지 않는 schema_version(${version})이에요. 앱을 최신으로 열어 주세요`);
@@ -161,6 +190,7 @@ export function validateRecord(raw: Record<string, unknown>, kind: 'full' | 'sim
   return {
     word,
     meaning,
+    folder: readFolder(raw.folder),
     source: sourceText,
     study_count: study,
     wrong_count: wrong,
@@ -174,7 +204,7 @@ export function validateRecord(raw: Record<string, unknown>, kind: 'full' | 'sim
 }
 
 function collect(rows: { raw: Record<string, unknown>; line: number }[], kind: ParsedFile['kind'], unit: ParsedFile['unit']): ParsedFile {
-  const result: ParsedFile = { kind, records: [], issues: [], unit };
+  const result: ParsedFile = { kind, records: [], issues: [], unit, folders: [] };
   const seen = new Map<string, number>();
   for (const { raw, line } of rows) {
     try {
@@ -193,7 +223,7 @@ function collect(rows: { raw: Record<string, unknown>; line: number }[], kind: P
 
 export function parseCsvBackup(text: string): ParsedFile {
   const rows = parseCsv(text);
-  if (!rows.length) return { kind: 'simple', records: [], issues: [{ line: 1, reason: '빈 파일이에요' }], unit: '줄' };
+  if (!rows.length) return { kind: 'simple', records: [], issues: [{ line: 1, reason: '빈 파일이에요' }], unit: '줄', folders: [] };
   const header = rows[0].cells.map(cell => cell.trim().toLowerCase());
   const wordIndex = header.indexOf('word');
   const meaningIndex = header.indexOf('meaning');
@@ -218,23 +248,60 @@ export function parseCsvBackup(text: string): ParsedFile {
 export function parsePayload(json: unknown): ParsedFile | null {
   const payload = json as Partial<BackupPayload> | null;
   if (!payload || payload.app !== APP_ID || !Array.isArray(payload.words)) return null;
-  return collect(payload.words.map((raw, index) => ({
+  const parsed = collect(payload.words.map((raw, index) => ({
     line: index + 1,
     raw: { schema_version: payload.schema_version, ...(raw as object) } as Record<string, unknown>
   })), 'full', '항목');
+  const seen = new Set<string>();
+  for (const item of Array.isArray(payload.folders) ? payload.folders : []) {
+    try {
+      const name = readFolder((item as BackupFolder | null)?.name);
+      if (!name || seen.has(folderNameKey(name))) continue;
+      seen.add(folderNameKey(name));
+      parsed.folders.push({ name, created_at: readDate((item as BackupFolder).created_at, '단어장 만든 날') });
+    } catch { /* 잘못된 단어장 항목은 건너뛴다. 단어 쪽 이름으로 다시 만들어진다 */ }
+  }
+  return parsed;
+}
+
+/** 파일을 적용하면 새로 생길 단어장 이름들 */
+function incomingFolderNames(parsed: ParsedFile): string[] {
+  const names = new Map<string, string>();
+  for (const folder of parsed.folders) names.set(folderNameKey(folder.name), folder.name);
+  for (const record of parsed.records) {
+    const name = record.folder ?? DEFAULT_FOLDER_NAME;
+    if (!names.has(folderNameKey(name))) names.set(folderNameKey(name), name);
+  }
+  return [...names.values()];
 }
 
 /* ───────── 불러오기: 미리보기·적용 ───────── */
 
-export async function previewImport(parsed: ParsedFile): Promise<{ newCount: number; existingCount: number; issueCount: number }> {
+export interface ImportPreview {
+  newCount: number;
+  existingCount: number;
+  issueCount: number;
+  /** 합치기로 적용할 때 새로 만들어질 단어장 이름 (덮어쓰기는 파일의 단어장으로 모두 바뀐다) */
+  newFolders: string[];
+}
+
+export async function previewImport(parsed: ParsedFile): Promise<ImportPreview> {
   const existing = new Set((await db.words.orderBy('wordKey').keys()) as string[]);
-  const existingCount = parsed.records.filter(record => existing.has(normalizeWord(record.word))).length;
-  return { newCount: parsed.records.length - existingCount, existingCount, issueCount: parsed.issues.length };
+  const existingFolders = new Set((await db.folders.orderBy('nameKey').keys()) as string[]);
+  const newRecords = parsed.records.filter(record => !existing.has(normalizeWord(record.word)));
+  // 합치기에서 이미 있는 단어는 원래 단어장에 그대로 두므로, 새 단어가 들어갈 단어장만 센다.
+  const needed = incomingFolderNames({ ...parsed, records: newRecords });
+  return {
+    newCount: newRecords.length,
+    existingCount: parsed.records.length - newRecords.length,
+    issueCount: parsed.issues.length,
+    newFolders: needed.filter(name => !existingFolders.has(folderNameKey(name)))
+  };
 }
 
 const dateToTime = (date: string | null) => (date === null ? null : parseDateStr(date).getTime());
 
-function recordToWord(record: BackupRecord, order: number, now: number): Word {
+function recordToWord(record: BackupRecord, order: number, now: number, folderId: string): Word {
   return {
     id: uuid(),
     word: record.word,
@@ -248,18 +315,19 @@ function recordToWord(record: BackupRecord, order: number, now: number): Word {
     correctCount: record.study_count - record.wrong_count,
     lastStudiedAt: dateToTime(record.last_studied_at),
     nextReviewAt: record.next_review_at,
-    level: record.level
+    level: record.level,
+    folderId
   };
 }
 
 const earlier = (a: string | null, b: string | null) => (a === null ? b : b === null ? a : a <= b ? a : b);
 const later = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
 
-/** 합치기 규칙: 횟수·level은 큰 값, 복습일은 더 이른 날, 뜻·출처는 기존 값 유지 */
+/** 합치기 규칙: 횟수·level은 큰 값, 복습일은 더 이른 날, 뜻·출처·단어장은 기존 값 유지 */
 export function mergeWord(current: Word, record: BackupRecord, order: number, now: number): Word {
   const studyCount = Math.max(current.studyCount, record.study_count);
   const wrongCount = Math.max(current.wrongCount, record.wrong_count);
-  const incoming = recordToWord(record, order, now);
+  const incoming = recordToWord(record, order, now, current.folderId);
   return {
     ...current,
     studyCount,
@@ -276,19 +344,35 @@ export type ImportMode = 'merge' | 'overwrite';
 
 /**
  * 불러오기를 한 트랜잭션으로 적용한다. 중간에 실패하면 아무것도 바뀌지 않는다.
- * merge: 같은 단어는 mergeWord 규칙으로 합치고, 예문은 문장 기준 중복 제거 후 추가
- * overwrite: 단어·예문·테스트 기록을 모두 지우고 파일 내용으로 교체 (설정은 유지)
+ * merge: 같은 단어는 mergeWord 규칙으로 합치고(단어장은 그대로), 예문은 문장 기준 중복 제거 후 추가.
+ *        새 단어는 파일에 적힌 단어장에 넣고, 그런 단어장이 없으면 만든다.
+ * overwrite: 단어장·단어·예문·테스트 기록을 모두 지우고 파일 내용으로 교체 (설정은 유지)
  */
-export async function applyImport(parsed: ParsedFile, mode: ImportMode): Promise<{ added: number; merged: number; examplesAdded: number }> {
-  return db.transaction('rw', db.words, db.examples, db.sessions, async () => {
+export async function applyImport(parsed: ParsedFile, mode: ImportMode): Promise<{ added: number; merged: number; examplesAdded: number; foldersAdded: number }> {
+  return db.transaction('rw', [db.words, db.examples, db.sessions, db.folders], async () => {
     if (mode === 'overwrite') {
-      await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear()]);
+      await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear(), db.folders.clear()]);
     }
     const existing = new Map((await db.words.toArray()).map(word => [word.wordKey, word]));
+    const folders = new Map((await db.folders.toArray()).map(folder => [folder.nameKey, folder]));
     const now = Date.now();
     let added = 0;
     let merged = 0;
     let examplesAdded = 0;
+    let foldersAdded = 0;
+
+    const folderFor = async (name: string, createdAt: string | null = null): Promise<Folder> => {
+      const key = folderNameKey(name);
+      const found = folders.get(key);
+      if (found) return found;
+      const folder: Folder = { id: uuid(), name, nameKey: key, createdAt: (dateToTime(createdAt) ?? now) + foldersAdded };
+      await db.folders.add(folder);
+      folders.set(key, folder);
+      foldersAdded += 1;
+      return folder;
+    };
+    // 빈 단어장까지 파일 순서대로 먼저 만든다.
+    for (const folder of parsed.folders) await folderFor(folder.name, folder.created_at);
 
     for (const [order, record] of parsed.records.entries()) {
       const current = existing.get(normalizeWord(record.word));
@@ -302,7 +386,7 @@ export async function applyImport(parsed: ParsedFile, mode: ImportMode): Promise
         knownSentences = new Set((await db.examples.where('wordId').equals(wordId).toArray()).map(example => normalizeSentence(example.sentence)));
         merged += 1;
       } else {
-        const word = recordToWord(record, order, now);
+        const word = recordToWord(record, order, now, (await folderFor(record.folder ?? DEFAULT_FOLDER_NAME)).id);
         await db.words.add(word);
         existing.set(word.wordKey, word);
         wordId = word.id;
@@ -319,6 +403,6 @@ export async function applyImport(parsed: ParsedFile, mode: ImportMode): Promise
       if (newExamples.length) await db.examples.bulkAdd(newExamples);
       examplesAdded += newExamples.length;
     }
-    return { added, merged, examplesAdded };
+    return { added, merged, examplesAdded, foldersAdded };
   });
 }

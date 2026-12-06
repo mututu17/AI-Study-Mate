@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DatabaseBackup, Download, FileSpreadsheet, FileText, LoaderCircle, Upload } from 'lucide-react';
-import { applyImport, buildPayload, collectRecords, exportFileName, parseCsvBackup, parsePayload, previewImport, recordsToCsv, type ImportMode, type ParsedFile } from '@/lib/backup';
+import { applyImport, buildPayload, collectBackup, exportFileName, parseCsvBackup, parsePayload, previewImport, recordsToCsv, type ImportMode, type ParsedFile } from '@/lib/backup';
 import { asset } from '@/lib/basePath';
 import { decodeText } from '@/lib/csv';
 import { useToday } from '@/lib/hooks';
@@ -46,7 +46,7 @@ function ExportCard() {
     setBusy('csv'); setMessage(null);
     try {
       const fileName = exportFileName('csv');
-      download(recordsToCsv(await collectRecords()), fileName, 'text/csv;charset=utf-8');
+      download(recordsToCsv((await collectBackup()).records), fileName, 'text/csv;charset=utf-8');
       await setSetting('lastExportAt', Date.now());
       setMessage({ tone: 'success', text: `${fileName}을(를) 내보냈어요.` });
     } catch (error) {
@@ -58,13 +58,13 @@ function ExportCard() {
   const exportPdf = async () => {
     setBusy('pdf'); setMessage(null);
     try {
-      const [{ buildPdf }, fontResponse, records] = await Promise.all([
+      const [{ buildPdf }, fontResponse, backup] = await Promise.all([
         import('@/lib/pdf'),
         fetch(asset('/fonts/NotoSansKR-Regular-subset.ttf')),
-        collectRecords()
+        collectBackup()
       ]);
       if (!fontResponse.ok) throw new Error(`font ${fontResponse.status}`);
-      const pdf = await buildPdf(buildPayload(records), await fontResponse.arrayBuffer(), { includeExamples: withExamples });
+      const pdf = await buildPdf(buildPayload(backup.records, backup.folders), await fontResponse.arrayBuffer(), { includeExamples: withExamples });
       const fileName = exportFileName('pdf');
       download(pdf as BlobPart, fileName, 'application/pdf');
       await setSetting('lastExportAt', Date.now());
@@ -103,6 +103,7 @@ interface Preview {
   parsed: ParsedFile;
   newCount: number;
   existingCount: number;
+  newFolders: string[];
   encoding?: 'utf-8' | 'euc-kr';
 }
 
@@ -136,7 +137,7 @@ function ImportCard() {
         return;
       }
       const counts = await previewImport(parsed);
-      setPreview({ fileName: file.name, parsed, newCount: counts.newCount, existingCount: counts.existingCount, encoding });
+      setPreview({ fileName: file.name, parsed, newCount: counts.newCount, existingCount: counts.existingCount, newFolders: counts.newFolders, encoding });
     } catch (error) {
       console.error(error);
       setMessage({ tone: 'error', text: '파일을 읽지 못했어요. 파일이 손상되지 않았는지 확인해 주세요.' });
@@ -150,12 +151,12 @@ function ImportCard() {
     if (!preview) return;
     if (mode === 'overwrite') {
       const current = await db.words.count();
-      if (!window.confirm(`정말 덮어쓸까요?\n현재 단어 ${current}개와 예문·테스트 기록을 모두 지우고 파일 내용(${preview.parsed.records.length}개)으로 바꿔요. 되돌릴 수 없어요.`)) return;
+      if (!window.confirm(`정말 덮어쓸까요?\n현재 단어장과 단어 ${current}개, 예문·테스트 기록을 모두 지우고 파일 내용(${preview.parsed.records.length}개)으로 바꿔요. 되돌릴 수 없어요.`)) return;
     }
     setBusy(true);
     try {
       const result = await applyImport(preview.parsed, mode);
-      setMessage({ tone: 'success', text: `불러오기 완료: 새 단어 ${result.added}개 추가, 기존 단어 ${result.merged}개 합침, 예문 ${result.examplesAdded}개 추가.${preview.parsed.issues.length ? ` 오류 ${preview.parsed.issues.length}${preview.parsed.unit}은 건너뛰었어요.` : ''}` });
+      setMessage({ tone: 'success', text: `불러오기 완료: 새 단어 ${result.added}개 추가, 기존 단어 ${result.merged}개 합침, 예문 ${result.examplesAdded}개 추가${result.foldersAdded ? `, 단어장 ${result.foldersAdded}개 생성` : ''}.${preview.parsed.issues.length ? ` 오류 ${preview.parsed.issues.length}${preview.parsed.unit}은 건너뛰었어요.` : ''}` });
       setPreview(null);
     } catch (error) {
       console.error(error);
@@ -174,6 +175,7 @@ function ImportCard() {
     {preview && <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
       <div className="text-xs font-bold text-slate-700">{preview.fileName}{preview.encoding === 'euc-kr' && <span className="ml-2 font-medium text-slate-400">(EUC-KR로 읽음)</span>}{preview.parsed.kind === 'simple' && <span className="ml-2 font-medium text-slate-400">(단순 단어 목록)</span>}</div>
       <p className="mt-2 text-sm font-semibold">새 단어 <b className="text-indigo-700">{preview.newCount}</b>개, 기존 단어 <b className="text-indigo-700">{preview.existingCount}</b>개, 오류 <b className={issues.length ? 'text-rose-600' : ''}>{issues.length}</b>{preview.parsed.unit}</p>
+      {mode === 'merge' && preview.newFolders.length > 0 && <p className="mt-1 text-xs text-slate-500">새 단어장 {preview.newFolders.length}개가 만들어져요: {preview.newFolders.slice(0, 8).join(', ')}{preview.newFolders.length > 8 ? ' …' : ''}</p>}
       {issues.length > 0 && <ul className="mt-2 max-h-32 overflow-auto rounded-lg bg-white p-2.5 text-[11px] leading-relaxed text-rose-700">
         {issues.slice(0, 50).map(issue => <li key={`${issue.line}-${issue.reason}`}>{preview.parsed.unit} {issue.line}: {issue.reason}</li>)}
         {issues.length > 50 && <li>… 외 {issues.length - 50}건</li>}
@@ -181,9 +183,9 @@ function ImportCard() {
       <fieldset className="mt-3 space-y-2">
         <legend className="mb-1 text-[11px] font-semibold text-slate-500">불러오기 방식</legend>
         <label className="flex items-start gap-2 text-xs"><input type="radio" name="import-mode" checked={mode === 'merge'} onChange={() => setMode('merge')} className="mt-0.5 accent-indigo-600" />
-          <span><b>합치기 (기본)</b> — 같은 단어는 횟수는 큰 값, 복습일은 더 이른 날로 합치고, 예문은 중복을 빼고 더해요.</span></label>
+          <span><b>합치기 (기본)</b> — 같은 단어는 지금 단어장에 그대로 두고, 횟수는 큰 값, 복습일은 더 이른 날로 합치고, 예문은 중복을 빼고 더해요. 새 단어는 파일에 적힌 단어장에 들어가요.</span></label>
         <label className="flex items-start gap-2 text-xs"><input type="radio" name="import-mode" checked={mode === 'overwrite'} onChange={() => setMode('overwrite')} className="mt-0.5 accent-rose-600" />
-          <span><b className="text-rose-700">덮어쓰기</b> — 현재 단어·예문·테스트 기록을 모두 지우고 파일 내용으로 바꿔요.</span></label>
+          <span><b className="text-rose-700">덮어쓰기</b> — 현재 단어장·단어·예문·테스트 기록을 모두 지우고 파일 내용으로 바꿔요.</span></label>
       </fieldset>
       <div className="mt-4 flex gap-2">
         <button onClick={apply} disabled={busy || !preview.parsed.records.length} className={mode === 'overwrite' ? `${btn.primary} bg-rose-600 shadow-rose-200 hover:bg-rose-700` : btn.primary}>{busy && <LoaderCircle size={14} className="animate-spin" />}{mode === 'overwrite' ? '덮어쓰기' : '합치기'}</button>

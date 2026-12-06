@@ -1,4 +1,5 @@
 import Dexie, { type Table, type Transaction } from 'dexie';
+import { uuid } from '@/lib/id';
 
 /**
  * 브라우저 IndexedDB 저장소 (Dexie.js).
@@ -25,7 +26,22 @@ export interface Word {
   nextReviewAt: string | null;
   /** 간격 반복 단계 0~5 */
   level: number;
+  /** 이 단어가 들어 있는 단어장(폴더). 단어는 한 단어장에만 들어간다. */
+  folderId: string;
 }
+
+/** 사용자가 이름을 붙여 만드는 단어장(폴더) */
+export interface Folder {
+  id: string;
+  name: string;
+  /** 이름 중복 판정용 키: 소문자·공백 정리 */
+  nameKey: string;
+  createdAt: number;
+}
+
+/** v1 데이터를 v2로 옮길 때 기존 단어를 넣는 단어장 이름. 예전 백업 파일을 불러올 때도 쓴다. */
+export const DEFAULT_FOLDER_NAME = '기본 단어장';
+export const folderNameKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
 
 export interface Example {
   id: string;
@@ -75,6 +91,22 @@ const SCHEMA_STEPS: SchemaStep[] = [
       sessions: 'id, startedAt',
       settings: 'key'
     }
+  },
+  {
+    // 단어장(폴더) 추가. 기존 단어는 모두 '기본 단어장'으로 옮긴다.
+    version: 2,
+    stores: {
+      words: 'id, &wordKey, source, createdAt, nextReviewAt, folderId',
+      folders: 'id, &nameKey, createdAt'
+    },
+    upgrade: async tx => {
+      const words = tx.table('words');
+      if (!(await words.count())) return;
+      const now = Date.now();
+      const folder: Folder = { id: uuid(), name: DEFAULT_FOLDER_NAME, nameKey: folderNameKey(DEFAULT_FOLDER_NAME), createdAt: now };
+      await tx.table('folders').add(folder);
+      await words.toCollection().modify((word: Word) => { word.folderId = folder.id; });
+    }
   }
 ];
 
@@ -83,6 +115,7 @@ export const SCHEMA_VERSION = SCHEMA_STEPS[SCHEMA_STEPS.length - 1].version;
 
 export class VocabDB extends Dexie {
   words!: Table<Word, string>;
+  folders!: Table<Folder, string>;
   examples!: Table<Example, string>;
   sessions!: Table<Session, string>;
   settings!: Table<SettingRow, string>;

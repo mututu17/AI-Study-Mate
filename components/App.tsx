@@ -17,8 +17,9 @@ import WordsView from './WordsView';
 import TestView, { type TestRun } from './TestView';
 import BackupView from './BackupView';
 import SettingsView from './SettingsView';
+import StudyView from './StudyView';
 
-const NAV: { id: View; label: string; icon: typeof House }[] = [
+const NAV: { id: Exclude<View, 'study'>; label: string; icon: typeof House }[] = [
   { id: 'home', label: '홈', icon: House },
   { id: 'words', label: '단어장', icon: BookOpen },
   { id: 'test', label: '테스트', icon: ListChecks },
@@ -31,7 +32,10 @@ const BASE_TITLE = 'AI Study Mate — 영단어 학습';
 const NOTIFY_INTERVAL_MS = 45 * 60 * 1000;
 
 export default function App() {
-  const [view, navigate] = useHashView();
+  const [route, navigate] = useHashView();
+  const view = route.view;
+  // 암기 모드는 단어장 메뉴 아래에 있다.
+  const navView = view === 'study' ? 'words' : view;
   const [testRequest, setTestRequest] = useState<{ mode: TestMode; at: number } | null>(null);
   // 진행 중인 회차는 다른 화면에 다녀와도 이어서 풀 수 있도록 여기서 보관한다.
   const [run, setRun] = useState<TestRun | null>(null);
@@ -96,7 +100,7 @@ export default function App() {
           <div><div className="text-[17px] font-extrabold tracking-tight">study mate<span className="text-indigo-600">.</span></div><div className="text-[10px] font-semibold tracking-[.16em] text-slate-400">VOCABULARY</div></div>
         </div>
         <nav className="space-y-1">
-          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} aria-current={view === item.id ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-[13px] font-semibold transition ${view === item.id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}>
+          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} aria-current={navView === item.id ? 'page' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-[13px] font-semibold transition ${navView === item.id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}>
             <item.icon size={18} />{item.label}
           </button>)}
         </nav>
@@ -109,10 +113,10 @@ export default function App() {
 
       <main className="min-h-screen lg:ml-[240px]">
         <header className="sticky top-0 z-10 flex h-[62px] items-center justify-between border-b border-[#eceef4] bg-white/90 px-5 backdrop-blur md:px-10">
-          <div className="flex items-center gap-2 text-xs text-slate-400"><span className="font-semibold text-slate-600">내 단어장</span><ChevronRight size={14} /><span className="text-indigo-600">{NAV.find(item => item.id === view)?.label}</span></div>
+          <div className="flex items-center gap-2 text-xs text-slate-400"><span className="font-semibold text-slate-600">내 단어장</span><ChevronRight size={14} /><span className={view === 'study' ? '' : 'text-indigo-600'}>{NAV.find(item => item.id === navView)?.label}</span>{view === 'study' && <><ChevronRight size={14} /><span className="text-indigo-600">암기 모드</span></>}</div>
           <button disabled title="로그인은 준비 중인 기능입니다" className="flex cursor-not-allowed items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-400 lg:hidden"><LogIn size={13} /> 로그인 준비 중</button>
         </header>
-        {due > 0 && !bannerHidden && view !== 'test' && <div role="status" className="flex items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5 text-xs text-indigo-800 md:px-10">
+        {due > 0 && !bannerHidden && view !== 'test' && view !== 'study' && <div role="status" className="flex items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5 text-xs text-indigo-800 md:px-10">
           <BellRing size={15} className="shrink-0" />
           <span className="font-semibold">복습할 단어 {due}개가 기다리고 있어요</span>
           <button onClick={() => nav.startTest('review')} className="ml-auto shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700">지금 복습하기</button>
@@ -120,13 +124,14 @@ export default function App() {
         </div>}
         <div className="mx-auto max-w-[1000px] px-5 py-8 pb-28 md:px-10 md:py-10">
           {view === 'home' && <HomeView />}
-          {view === 'words' && <WordsView />}
+          {view === 'words' && <WordsView folderId={route.param} />}
+          {view === 'study' && <StudyView folderId={route.param} />}
           {view === 'test' && <TestView run={run} setRun={setRun} request={testRequest} />}
           {view === 'backup' && <BackupView />}
           {view === 'settings' && <SettingsView />}
         </div>
         <nav className="fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 gap-0.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-xl backdrop-blur lg:hidden">
-          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex min-w-[56px] flex-col items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold ${view === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
+          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex min-w-[56px] flex-col items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold ${navView === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
         </nav>
       </main>
       {reminder && <ReminderModal reminder={reminder} onClose={() => setReminder(null)} onReview={() => { setReminder(null); nav.startTest('review'); }} />}

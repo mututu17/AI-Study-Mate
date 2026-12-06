@@ -3,27 +3,41 @@
 import { useCallback, useEffect, useState } from 'react';
 import { todayStr } from './srs';
 
-export type View = 'home' | 'words' | 'test' | 'backup' | 'settings';
-const VIEWS: View[] = ['home', 'words', 'test', 'backup', 'settings'];
+export type View = 'home' | 'words' | 'test' | 'backup' | 'settings' | 'study';
+const VIEWS: View[] = ['home', 'words', 'test', 'backup', 'settings', 'study'];
 
-const readHash = (): View => {
-  const name = window.location.hash.replace(/^#\/?/, '');
-  return (VIEWS as string[]).includes(name) ? (name as View) : 'home';
+export interface Route {
+  view: View;
+  /** 화면에 딸린 값 (단어장 화면·암기 모드의 단어장 id). 없으면 null */
+  param: string | null;
+}
+
+const readRoute = (): Route => {
+  const [name, ...rest] = window.location.hash.replace(/^#\/?/, '').split('/');
+  const view = (VIEWS as string[]).includes(name) ? (name as View) : 'home';
+  let param: string | null = null;
+  try { param = rest.length ? decodeURIComponent(rest.join('/')) || null : null; } catch { param = null; }
+  return { view, param };
 };
 
-/** 주소의 #/words 같은 해시로 화면을 고른다. 새로고침·뒤로 가기에도 화면이 유지된다. */
-export function useHashView(): [View, (view: View) => void] {
-  const [view, setView] = useState<View>(readHash);
+const routeHash = (view: View, param: string | null) => `/${view}${param ? `/${encodeURIComponent(param)}` : ''}`;
+
+export type Navigate = (view: View, param?: string | null) => void;
+
+/** 주소의 #/words/<단어장 id> 같은 해시로 화면을 고른다. 새로고침·뒤로 가기에도 화면이 유지된다. */
+export function useHashView(): [Route, Navigate] {
+  const [route, setRoute] = useState<Route>(readRoute);
   useEffect(() => {
-    const onChange = () => setView(readHash());
+    const onChange = () => setRoute(readRoute());
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
-  const navigate = useCallback((next: View) => {
-    if (next === readHash()) { setView(next); return; }
-    window.location.hash = `/${next}`;
+  const navigate = useCallback<Navigate>((view, param = null) => {
+    const hash = routeHash(view, param);
+    if (window.location.hash.replace(/^#/, '') === hash) { setRoute({ view, param }); return; }
+    window.location.hash = hash;
   }, []);
-  return [view, navigate];
+  return [route, navigate];
 }
 
 /** 오늘 날짜(YYYY-MM-DD). 자정이 지나면 바뀐다. */

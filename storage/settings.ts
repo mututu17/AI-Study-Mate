@@ -3,6 +3,9 @@ import { db } from './db';
 
 export type Direction = 'en2ko' | 'ko2en' | 'mixed';
 
+/** 암기 모드에서 카드 앞면에 보여 줄 쪽: 영어만 보고 뜻 떠올리기 / 뜻만 보고 영어 떠올리기 */
+export type StudySide = 'word' | 'meaning';
+
 /** 이 기기에만 저장되는 설정. API 키도 여기(IndexedDB)에만 저장된다. */
 export interface Settings {
   geminiApiKey: string;
@@ -23,6 +26,11 @@ export interface Settings {
   lastExportAt: number | null;
   /** 첫 실행 때 영구 저장(navigator.storage.persist)을 요청했는지 */
   persistRequested: boolean;
+  /** 테스트 출제 범위로 고른 단어장 id. null이면 모든 단어장 */
+  testScope: string | null;
+  studySide: StudySide;
+  /** 단어를 마지막으로 추가한 단어장 (단어 추가 칸의 기본 선택) */
+  lastFolderId: string | null;
 }
 
 /** Google AI 공식 문서 기준 신규 프로젝트 권장 Flash 계열 모델 (2026-12 확인) */
@@ -40,7 +48,10 @@ export const DEFAULT_SETTINGS: Settings = {
   lastVisitAt: null,
   lastReminderDate: null,
   lastExportAt: null,
-  persistRequested: false
+  persistRequested: false,
+  testScope: null,
+  studySide: 'word',
+  lastFolderId: null
 };
 
 const clampInt = (value: unknown, min: number, max: number, fallback: number) => {
@@ -59,7 +70,10 @@ export function normalizeSettings(raw: Partial<Record<keyof Settings, unknown>>)
     direction: ['en2ko', 'ko2en', 'mixed'].includes(merged.direction) ? merged.direction : 'en2ko',
     notifyEnabled: merged.notifyEnabled === true,
     useToeicWords: merged.useToeicWords === true,
-    persistRequested: merged.persistRequested === true
+    persistRequested: merged.persistRequested === true,
+    testScope: typeof merged.testScope === 'string' && merged.testScope ? merged.testScope : null,
+    studySide: merged.studySide === 'meaning' ? 'meaning' : 'word',
+    lastFolderId: typeof merged.lastFolderId === 'string' && merged.lastFolderId ? merged.lastFolderId : null
   };
 }
 

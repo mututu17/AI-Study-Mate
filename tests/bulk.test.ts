@@ -6,6 +6,8 @@ import { db } from '@/storage/db';
 import { setSetting } from '@/storage/settings';
 import { addWord } from '@/storage/words';
 
+const F = { newFolderName: '테스트 단어장' };
+
 const jsonResponse = (value: unknown) => new Response(JSON.stringify({
   candidates: [{ content: { parts: [{ text: JSON.stringify(value) }] } }]
 }), { status: 200 });
@@ -54,12 +56,12 @@ describe('Gemini 단어 정리', () => {
 
 describe('일괄 입력 + AI 정리', () => {
   beforeEach(async () => {
-    await Promise.all([db.words.clear(), db.examples.clear(), db.settings.clear()]);
+    await Promise.all([db.words.clear(), db.examples.clear(), db.settings.clear(), db.folders.clear()]);
   });
 
   it('키가 없으면 Gemini를 부르지 않고 기존 규칙대로 저장, 형식 오류 줄은 입력칸에 남긴다', async () => {
     const fetchImpl = fakeGemini();
-    const result = await bulkAdd('allocate - 할당하다\nrevenue budget\nmerger: 합병', { fetchImpl });
+    const result = await bulkAdd('allocate - 할당하다\nrevenue budget\nmerger: 합병', F, { fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(result).toMatchObject({ added: 2, aiEnabled: false, invalidLines: [2], remaining: 'revenue budget' });
   });
@@ -67,16 +69,16 @@ describe('일괄 입력 + AI 정리', () => {
   it('형식이 맞는 줄만 있으면 Gemini를 부르지 않는다', async () => {
     await setSetting('geminiApiKey', 'test-key');
     const fetchImpl = fakeGemini();
-    const result = await bulkAdd('allocate - 할당하다\nmerger: 합병', { fetchImpl });
+    const result = await bulkAdd('allocate - 할당하다\nmerger: 합병', F, { fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(result).toMatchObject({ added: 2, aiAdded: [], aiLines: 0, remaining: '', error: null });
   });
 
   it('띄어쓰기로 나열한 단어는 Gemini가 정리해 저장하고, 형식이 맞는 줄은 그대로 저장한다', async () => {
     await setSetting('geminiApiKey', 'test-key');
-    await addWord('budget', '예산');
+    await addWord('budget', '예산', F);
     const fetchImpl = fakeGemini();
-    const result = await bulkAdd('allocate - 할당하다\nrevenue budget invoice\n\nnegotiate 협상하다', { fetchImpl });
+    const result = await bulkAdd('allocate - 할당하다\nrevenue budget invoice\n\nnegotiate 협상하다', F, { fetchImpl });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const prompt = promptOf(fetchImpl);
     expect(prompt).toContain('revenue budget invoice\nnegotiate 협상하다');
@@ -93,7 +95,7 @@ describe('일괄 입력 + AI 정리', () => {
     const words = Array.from({ length: 400 }, (_, index) => `word${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(97 + Math.floor(index / 26))}`);
     const fetchImpl = fakeGemini();
     const progress: string[] = [];
-    const result = await bulkAdd(words.join(' '), { fetchImpl, onProgress: (done, total) => progress.push(`${done}/${total}`) });
+    const result = await bulkAdd(words.join(' '), F, { fetchImpl, onProgress: (done, total) => progress.push(`${done}/${total}`) });
     const calls = fetchImpl.mock.calls.length;
     expect(calls).toBeGreaterThan(1);
     expect(progress).toEqual(Array.from({ length: calls }, (_, index) => `${index + 1}/${calls}`));
@@ -104,7 +106,7 @@ describe('일괄 입력 + AI 정리', () => {
   it('Gemini가 실패하면 형식이 맞는 줄은 저장하고, 정리하지 못한 줄은 입력칸에 남긴다', async () => {
     await setSetting('geminiApiKey', 'test-key');
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 429 }));
-    const result = await bulkAdd('allocate - 할당하다\nrevenue budget\nmerger: 합병\naudit invoice', { fetchImpl });
+    const result = await bulkAdd('allocate - 할당하다\nrevenue budget\nmerger: 합병\naudit invoice', F, { fetchImpl });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(result.error?.kind).toBe('quota');
     expect(result).toMatchObject({ added: 2, aiAdded: [], remaining: 'revenue budget\naudit invoice' });
@@ -114,7 +116,7 @@ describe('일괄 입력 + AI 정리', () => {
   it('지어낸 단어는 저장하지 않는다', async () => {
     await setSetting('geminiApiKey', 'test-key');
     const fetchImpl = vi.fn(async () => jsonResponse([{ word: 'revenue', meaning: '수익' }, { word: 'profit', meaning: '이익' }]));
-    const result = await bulkAdd('revenue', { fetchImpl });
+    const result = await bulkAdd('revenue', F, { fetchImpl });
     expect(result).toMatchObject({ added: 1, dropped: 1 });
     expect(await db.words.where('wordKey').equals('profit').count()).toBe(0);
   });
