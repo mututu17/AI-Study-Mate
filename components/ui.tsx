@@ -1,6 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { accuracy, isWeak } from '@/lib/srs';
 import type { Word } from '@/storage/db';
 
@@ -68,4 +69,32 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 
     warn: 'bg-amber-50 text-amber-800'
   };
   return <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded-xl px-3.5 py-2.5 text-xs font-medium leading-relaxed ${tones[tone]}`}>{children}</div>;
+}
+
+/**
+ * 가운데 뜨는 대화상자. Esc·바깥 클릭으로 닫히고, 열릴 때 data-autofocus가 붙은 칸(없으면 첫 입력칸)에 초점을 둔다.
+ * 닫히면 연 버튼으로 초점을 돌려준다.
+ */
+export function Dialog({ title, icon, onClose, children, width = 440 }: { title: string; icon?: ReactNode; onClose: () => void; children: ReactNode; width?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const titleId = useId();
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current?.querySelector<HTMLElement>('input:not([type=radio]), select, textarea');
+    first?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); } };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); previous?.focus?.(); };
+  }, []);
+
+  return <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-900/40 p-5 backdrop-blur-sm" onMouseDown={onClose}>
+    <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={event => event.stopPropagation()}
+      className="relative w-full rounded-2xl bg-white p-6 shadow-2xl" style={{ maxWidth: width }}>
+      <button type="button" onClick={onClose} aria-label="닫기" className="absolute right-3 top-3 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+      <h2 id={titleId} className="mb-4 flex items-center gap-2 pr-8 text-base font-extrabold">{icon}{title}</h2>
+      {children}
+    </div>
+  </div>;
 }

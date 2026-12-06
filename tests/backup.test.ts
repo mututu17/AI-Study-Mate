@@ -2,24 +2,27 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
-import { applyImport, buildPayload, collectRecords, parseCsvBackup, parsePayload, previewImport, recordsToCsv } from '@/lib/backup';
+import { applyImport, buildPayload, collectBackup, parseCsvBackup, parsePayload, previewImport, recordsToCsv } from '@/lib/backup';
 import { decodeText, parseCsv, toCsv } from '@/lib/csv';
 import { buildPdf, readPdfPayload } from '@/lib/pdf';
 import { db, type Word } from '@/storage/db';
+import { createFolder } from '@/storage/folders';
 import { createSession } from '@/storage/sessions';
 import { addWord, recordAnswer } from '@/storage/words';
 
+const F = { newFolderName: '테스트 단어장' };
 const font = readFileSync(new URL('../public/fonts/NotoSansKR-Regular-subset.ttf', import.meta.url));
 
 beforeEach(async () => {
-  await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear(), db.settings.clear()]);
+  await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear(), db.settings.clear(), db.folders.clear()]);
 });
 
 /** 학습 기록·예문이 있는 단어장을 만든다. */
 async function seed() {
-  const a = await addWord('allocate', '할당하다, 배분하다');
-  const b = await addWord('say "hi"', '인사하다\n(줄바꿈 포함)');
-  const c = await addWord('revenue', '수익');
+  const a = await addWord('allocate', '할당하다, 배분하다', F);
+  const b = await addWord('say "hi"', '인사하다\n(줄바꿈 포함)', F);
+  const c = await addWord('revenue', '수익', { newFolderName: '두 번째 단어장' });
+  await createFolder('빈 단어장');
   if (!a.ok || !b.ok || !c.ok) throw new Error('seed failed');
   const session = await createSession();
   const day = new Date('2026-12-04T09:00:00').getTime();
@@ -36,13 +39,16 @@ async function seed() {
 const snapshot = async () => {
   const words = await db.words.orderBy('wordKey').toArray();
   const examples = await db.examples.toArray();
+  const folders = new Map((await db.folders.toArray()).map(folder => [folder.id, folder.name]));
   return words.map((word: Word) => ({
-    word: word.word, meaning: word.meaning, source: word.source,
+    word: word.word, meaning: word.meaning, folder: folders.get(word.folderId), source: word.source,
     studyCount: word.studyCount, wrongCount: word.wrongCount, correctCount: word.correctCount,
     level: word.level, nextReviewAt: word.nextReviewAt,
     examples: examples.filter(example => example.wordId === word.id).sort((x, y) => x.createdAt - y.createdAt).map(example => [example.sentence, example.translation])
   }));
 };
+
+const folderNames = async () => (await db.folders.orderBy('createdAt').toArray()).map(folder => folder.name);
 
 describe('CSV 형식', () => {
   it('RFC 4180: 쉼표·따옴표·줄바꿈 칸을 감싸고, 줄 번호를 정확히 센다', () => {
@@ -69,7 +75,7 @@ describe('CSV 형식', () => {
 
   it('UTF-8 BOM으로 시작하고 엑셀용 머리글을 쓴다', async () => {
     await seed();
-    const csv = recordsToCsv(await collectRecords());
+    const csv = recordsToCsv((await collectBackup()).records);
     expect(csv.startsWith('﻿schema_version,word,meaning,')).toBe(true);
     expect(csv).toContain('"할당하다, 배분하다"');
   });
@@ -101,26 +107,29 @@ describe('불러오기 적용', () => {
   it('내보낸 CSV를 빈 저장소에 불러오면 단어·횟수·복습일·예문이 모두 같다', async () => {
     await seed();
     const before = await snapshot();
-    const csv = recordsToCsv(await collectRecords());
-    await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear()]);
+    const csv = recordsToCsv((await collectBackup()).records);
+    expect(csv.split(/\r?\n/)[0]).toContain('word,meaning,folder,');
+    await Promise.all([db.words.clear(), db.examples.clear(), db.sessions.clear(), db.folders.clear()]);
     const parsed = parseCsvBackup(decodeText(new TextEncoder().encode(csv)).text);
     expect(parsed.issues).toEqual([]);
-    expect(await previewImport(parsed)).toEqual({ newCount: 3, existingCount: 0, issueCount: 0 });
-    await applyImport(parsed, 'merge');
+    expect(await previewImport(parsed)).toEqual({ newCount: 3, existingCount: 0, issueCount: 0, newFolders: ['테스트 단어장', '두 번째 단어장'] });
+    expect(await applyImport(parsed, 'merge')).toMatchObject({ added: 3, foldersAdded: 2 });
     expect(await snapshot()).toEqual(before);
+    // CSV에는 단어 행만 있어 빈 단어장은 복원되지 않는다 (PDF는 복원된다).
+    expect(await folderNames()).toEqual(['테스트 단어장', '두 번째 단어장']);
   });
 
   it('합치기: 횟수는 큰 값, 복습일은 더 이른 날, 예문은 문장 기준 중복 제거', async () => {
     await seed();
-    const records = await collectRecords();
+    const records = (await collectBackup()).records;
     const allocate = records.find(record => record.word === 'allocate')!;
     const file = parsePayload(buildPayload([
       { ...allocate, study_count: 10, wrong_count: 1, level: 1, next_review_at: '2026-12-01', examples: [...allocate.examples, { sentence: 'A brand new sentence.', translation: '새 문장' }] },
       { ...allocate, word: 'budget', meaning: '예산', examples: [] }
     ]))!;
-    expect(await previewImport(file)).toEqual({ newCount: 1, existingCount: 1, issueCount: 0 });
+    expect(await previewImport(file)).toEqual({ newCount: 1, existingCount: 1, issueCount: 0, newFolders: [] });
     const result = await applyImport(file, 'merge');
-    expect(result).toEqual({ added: 1, merged: 1, examplesAdded: 1 });
+    expect(result).toEqual({ added: 1, merged: 1, examplesAdded: 1, foldersAdded: 0 });
     const merged = (await db.words.where('wordKey').equals('allocate').first())!;
     expect(merged).toMatchObject({ studyCount: 10, wrongCount: 1, correctCount: 9, level: 1, nextReviewAt: '2026-12-01', meaning: '할당하다, 배분하다' });
     expect(await db.examples.where('wordId').equals(merged.id).count()).toBe(3);
@@ -138,7 +147,7 @@ describe('불러오기 적용', () => {
   it('중간에 실패하면 아무것도 바뀌지 않는다 (트랜잭션)', async () => {
     await seed();
     const before = await snapshot();
-    const records = await collectRecords();
+    const records = (await collectBackup()).records;
     const file = parsePayload(buildPayload([...records, { ...records[0], word: 'new-one', examples: [{ sentence: 'x', translation: 'y' }] }]))!;
     const spy = vi.spyOn(db.examples, 'bulkAdd').mockImplementationOnce(() => { throw new Error('disk full'); });
     await expect(applyImport(file, 'overwrite')).rejects.toThrow('disk full');
@@ -152,19 +161,23 @@ describe('PDF', () => {
   it('내보낸 PDF에서 /VocabData로 복원하면 데이터가 같다', async () => {
     await seed();
     const before = await snapshot();
-    const payload = buildPayload(await collectRecords());
-    const pdf = await buildPdf(payload, font, { includeExamples: true });
+    const backup = await collectBackup();
+    const pdf = await buildPdf(buildPayload(backup.records, backup.folders), font, { includeExamples: true });
     expect(new TextDecoder().decode(pdf.slice(0, 5))).toBe('%PDF-');
-    await Promise.all([db.words.clear(), db.examples.clear()]);
+    const foldersBefore = await folderNames();
+    await Promise.all([db.words.clear(), db.examples.clear(), db.folders.clear()]);
     const parsed = parsePayload(await readPdfPayload(pdf))!;
     expect(parsed.issues).toEqual([]);
     await applyImport(parsed, 'merge');
     expect(await snapshot()).toEqual(before);
+    // PDF에는 단어장 목록도 들어 있어 빈 단어장까지 같은 순서로 복원된다.
+    expect(await folderNames()).toEqual(foldersBefore);
+    expect(foldersBefore).toContain('빈 단어장');
   });
 
   it('/VocabData가 없으면 첨부 vocab.json에서 읽는다', async () => {
     await seed();
-    const payload = buildPayload(await collectRecords());
+    const payload = buildPayload((await collectBackup()).records);
     const doc = await PDFDocument.load(await buildPdf(payload, font, { includeExamples: false }));
     const info = doc.context.lookup(doc.context.trailerInfo.Info) as PDFDict;
     info.delete(PDFName.of('VocabData'));
@@ -181,7 +194,7 @@ describe('PDF', () => {
 
   it('예문이 아주 많아도 여러 쪽으로 나뉘어 만들어진다', async () => {
     const examples = Array.from({ length: 120 }, (_, i) => ({ sentence: `Example sentence number ${i} with the word allocate in it.`, translation: `예문 ${i} 번역` }));
-    const payload = buildPayload([{ word: 'allocate', meaning: '할당하다', source: 'user', study_count: 0, wrong_count: 0, level: 0, next_review_at: null, last_studied_at: null, created_at: '2026-12-04', examples }]);
+    const payload = buildPayload([{ word: 'allocate', meaning: '할당하다', folder: null, source: 'user', study_count: 0, wrong_count: 0, level: 0, next_review_at: null, last_studied_at: null, created_at: '2026-12-04', examples }]);
     const doc = await PDFDocument.load(await buildPdf(payload, font, { includeExamples: true }));
     expect(doc.getPageCount()).toBeGreaterThan(1);
   });

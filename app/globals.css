@@ -9,3 +9,7 @@ button, textarea, input { font: inherit; }
 button { cursor: pointer; }
 .scrollbar-hide { scrollbar-width: none; }
 .scrollbar-hide::-webkit-scrollbar { display:none; }
+
+/* 암기 모드 카드가 새로 나타날 때 */
+@keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { [class*="animate-[card-in"] { animation: none !important; } }
