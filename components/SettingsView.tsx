@@ -112,6 +112,7 @@ function TestSection({ settings }: { settings: Settings }) {
   const directions: [Direction, string][] = [['en2ko', '영어 → 뜻'], ['ko2en', '뜻 → 영어'], ['mixed', '섞기']];
 
   return <Section icon={<ListChecks size={16} />} title="테스트">
+    <p className="-mt-2 mb-4 text-[11px] text-slate-400">문제 수와 보기 수는 패러프레이징 퀴즈에도 같이 적용돼요.</p>
     <div className="grid gap-5 md:grid-cols-3">
       <div>
         <label htmlFor="question-count" className="mb-2 block text-[11px] font-semibold text-slate-500">한 회차 문제 수 (5~100)</label>

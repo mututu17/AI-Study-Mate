@@ -59,8 +59,8 @@ export function applyAnswer(word: Pick<Word, 'studyCount' | 'wrongCount' | 'corr
   };
 }
 
-/** 학습 이력이 있고 복습 예정일이 오늘이거나 지난 단어 */
-export const isDue = (word: Word, today: string) =>
+/** 학습 이력이 있고 복습 예정일이 오늘이거나 지난 단어 (패러프레이징 쌍에도 쓴다) */
+export const isDue = (word: Pick<Word, 'studyCount' | 'nextReviewAt'>, today: string) =>
   word.studyCount > 0 && word.nextReviewAt !== null && word.nextReviewAt <= today;
 
 export const wrongRate = (word: Pick<Word, 'studyCount' | 'wrongCount'>) =>

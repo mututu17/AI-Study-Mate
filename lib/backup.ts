@@ -1,4 +1,4 @@
-import { db, DEFAULT_FOLDER_NAME, SCHEMA_VERSION, folderNameKey, type Example, type Folder, type Word, type WordSource } from '@/storage/db';
+import { db, DEFAULT_FOLDER_NAME, folderNameKey, type Example, type Folder, type Word, type WordSource } from '@/storage/db';
 import { MAX_FOLDER_NAME, cleanFolderName } from '@/storage/folders';
 import { normalizeWord } from '@/storage/words';
 import { uuid } from './id';
@@ -14,6 +14,12 @@ import { MAX_LEVEL, isDateStr, parseDateStr, toDateStr } from './srs';
  */
 
 export const APP_ID = 'ai-study-mate-vocab';
+
+/**
+ * 내보내기 파일 형식 버전(파일의 schema_version). IndexedDB 스키마 버전과 따로 센다:
+ * DB에 저장소가 늘어도(예: 스키마 3의 패러프레이징) 파일 형식이 그대로면 올리지 않아야 이전 버전 앱도 파일을 읽는다.
+ */
+export const BACKUP_VERSION = 2;
 
 export const CSV_COLUMNS = ['schema_version', 'word', 'meaning', 'folder', 'source', 'study_count', 'wrong_count', 'level', 'next_review_at', 'last_studied_at', 'created_at', 'examples_json'] as const;
 
@@ -89,7 +95,7 @@ export async function collectBackup(): Promise<{ records: BackupRecord[]; folder
 /** UTF-8 BOM 포함(엑셀 한글 깨짐 방지) RFC 4180 CSV */
 export function recordsToCsv(records: BackupRecord[]): string {
   const rows = records.map(record => [
-    SCHEMA_VERSION, record.word, record.meaning, record.folder ?? '', record.source, record.study_count, record.wrong_count, record.level,
+    BACKUP_VERSION, record.word, record.meaning, record.folder ?? '', record.source, record.study_count, record.wrong_count, record.level,
     record.next_review_at ?? '', record.last_studied_at ?? '', record.created_at ?? '',
     record.examples.length ? JSON.stringify(record.examples) : ''
   ]);
@@ -97,7 +103,7 @@ export function recordsToCsv(records: BackupRecord[]): string {
 }
 
 export function buildPayload(records: BackupRecord[], folders: BackupFolder[] = [], now = new Date()): BackupPayload {
-  return { app: APP_ID, schema_version: SCHEMA_VERSION, exported_at: now.toISOString(), folders, words: records };
+  return { app: APP_ID, schema_version: BACKUP_VERSION, exported_at: now.toISOString(), folders, words: records };
 }
 
 export const exportFileName = (extension: 'csv' | 'pdf', now = new Date()) => `vocab-${toDateStr(now)}.${extension}`;
@@ -178,8 +184,8 @@ export function validateRecord(raw: Record<string, unknown>, kind: 'full' | 'sim
   if (kind === 'simple') {
     return { word, meaning, folder: null, source: 'user', study_count: 0, wrong_count: 0, level: 0, next_review_at: null, last_studied_at: null, created_at: null, examples: [] };
   }
-  const version = raw.schema_version === undefined || raw.schema_version === '' ? SCHEMA_VERSION : readCount(raw.schema_version, 'schema_version');
-  if (version < 1 || version > SCHEMA_VERSION) throw new Error(`지원하지 않는 schema_version(${version})이에요. 앱을 최신으로 열어 주세요`);
+  const version = raw.schema_version === undefined || raw.schema_version === '' ? BACKUP_VERSION : readCount(raw.schema_version, 'schema_version');
+  if (version < 1 || version > BACKUP_VERSION) throw new Error(`지원하지 않는 schema_version(${version})이에요. 앱을 최신으로 열어 주세요`);
   const sourceText = readText(raw.source) || 'user';
   if (sourceText !== 'user' && sourceText !== 'toeic') throw new Error(`source는 user 또는 toeic이어야 해요`);
   const study = readCount(raw.study_count, '학습 횟수');
@@ -225,6 +231,10 @@ export function parseCsvBackup(text: string): ParsedFile {
   const rows = parseCsv(text);
   if (!rows.length) return { kind: 'simple', records: [], issues: [{ line: 1, reason: '빈 파일이에요' }], unit: '줄', folders: [] };
   const header = rows[0].cells.map(cell => cell.trim().toLowerCase());
+  // 패러프레이징 CSV(set,word,paraphrase,meaning)를 단어로 잘못 넣지 않도록 막는다.
+  if (header.includes('paraphrase')) {
+    return { kind: 'simple', records: [], issues: [{ line: rows[0].line, reason: "패러프레이징 CSV예요. '패러프레이징' 화면의 'CSV 파일로 가져오기'로 넣어 주세요" }], unit: '줄', folders: [] };
+  }
   const wordIndex = header.indexOf('word');
   const meaningIndex = header.indexOf('meaning');
 

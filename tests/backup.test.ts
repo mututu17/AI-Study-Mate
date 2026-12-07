@@ -2,10 +2,10 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
-import { applyImport, buildPayload, collectBackup, parseCsvBackup, parsePayload, previewImport, recordsToCsv } from '@/lib/backup';
-import { decodeText, parseCsv, toCsv } from '@/lib/csv';
+import { BACKUP_VERSION, applyImport, buildPayload, collectBackup, parseCsvBackup, parsePayload, previewImport, recordsToCsv } from '@/lib/backup';
+import { UTF8_BOM, decodeText, parseCsv, toCsv } from '@/lib/csv';
 import { buildPdf, readPdfPayload } from '@/lib/pdf';
-import { db, type Word } from '@/storage/db';
+import { db, SCHEMA_VERSION, type Word } from '@/storage/db';
 import { createFolder } from '@/storage/folders';
 import { createSession } from '@/storage/sessions';
 import { addWord, recordAnswer } from '@/storage/words';
@@ -80,6 +80,16 @@ describe('CSV 형식', () => {
     expect(csv).toContain('"할당하다, 배분하다"');
   });
 
+  it('파일 형식 버전은 DB 스키마 버전과 따로 센다 (DB가 올라도 형식이 같으면 그대로)', async () => {
+    expect(SCHEMA_VERSION).toBeGreaterThan(BACKUP_VERSION);
+    await seed();
+    const csv = recordsToCsv((await collectBackup()).records);
+    expect(csv.split('\r\n')[1].startsWith(`${BACKUP_VERSION},`)).toBe(true);
+    expect(buildPayload([]).schema_version).toBe(BACKUP_VERSION);
+    const header = 'schema_version,word,meaning,folder,source,study_count,wrong_count,level,next_review_at,last_studied_at,created_at,examples_json\n';
+    expect(parseCsvBackup(`${header}${BACKUP_VERSION + 1},budget,예산,,user,0,0,0,,,,\n`).issues[0].reason).toContain('지원하지 않는 schema_version');
+  });
+
   it('UTF-8이 아니면 EUC-KR로 다시 읽고, word·meaning 단순 목록을 받는다', () => {
     const eucKr = new Uint8Array([119, 111, 114, 100, 44, 109, 101, 97, 110, 105, 110, 103, 10, 97, 112, 112, 108, 101, 44, 187, 231, 176, 250, 44, 34, 184, 192, 192, 214, 180, 194, 44, 32, 176, 250, 192, 207, 34, 10]);
     const { text, encoding } = decodeText(eucKr);
@@ -93,6 +103,12 @@ describe('CSV 형식', () => {
     const parsed = parseCsvBackup('apple,사과\nbanana\n,빈 단어\nApple,중복\n');
     expect(parsed.records.map(record => record.word)).toEqual(['apple']);
     expect(parsed.issues.map(issue => issue.line)).toEqual([2, 3, 4]);
+  });
+
+  it('패러프레이징 CSV는 단어로 넣지 않는다', () => {
+    const parsed = parseCsvBackup(`${UTF8_BOM}set,word,paraphrase,meaning\r\nDay 1,purchase,buy,사다\r\n`);
+    expect(parsed.records).toEqual([]);
+    expect(parsed.issues).toEqual([{ line: 1, reason: expect.stringContaining('패러프레이징 CSV예요') }]);
   });
 
   it('통계 칸이 잘못된 행은 건너뛰고 이유를 알려준다', () => {

@@ -2,6 +2,7 @@ import { uuid } from '@/lib/id';
 import { applyAnswer } from '@/lib/srs';
 import { db, type Folder, type Word, type WordSource } from './db';
 import { resolveFolder, type FolderTarget } from './folders';
+import { addAnswerToSession } from './sessions';
 
 /** 같은 단어 판정: 소문자·앞뒤 공백 제거 */
 export const normalizeWord = (word: string) => word.trim().toLowerCase();
@@ -131,14 +132,6 @@ export async function recordAnswer(wordId: string, correct: boolean, sessionId: 
   await db.transaction('rw', db.words, db.sessions, async () => {
     const word = await db.words.get(wordId);
     if (word) await db.words.update(wordId, applyAnswer(word, correct, now));
-    const session = await db.sessions.get(sessionId);
-    if (session) {
-      await db.sessions.update(sessionId, {
-        total: session.total + 1,
-        correct: session.correct + (correct ? 1 : 0),
-        wrongWordIds: correct || session.wrongWordIds.includes(wordId) ? session.wrongWordIds : [...session.wrongWordIds, wordId],
-        endedAt: now
-      });
-    }
+    await addAnswerToSession(sessionId, wordId, correct, now);
   });
 }

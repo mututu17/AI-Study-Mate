@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { todayStr } from './srs';
 
-export type View = 'home' | 'words' | 'test' | 'backup' | 'settings' | 'study';
-const VIEWS: View[] = ['home', 'words', 'test', 'backup', 'settings', 'study'];
+export type View = 'home' | 'words' | 'test' | 'paraphrase' | 'backup' | 'settings' | 'study';
+const VIEWS: View[] = ['home', 'words', 'test', 'paraphrase', 'backup', 'settings', 'study'];
 
 export interface Route {
   view: View;
-  /** 화면에 딸린 값 (단어장 화면·암기 모드의 단어장 id). 없으면 null */
+  /** 화면에 딸린 값 (단어장 화면·암기 모드의 단어장 id, 패러프레이징 세트 id). 없으면 null */
   param: string | null;
 }
 

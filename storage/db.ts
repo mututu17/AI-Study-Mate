@@ -52,12 +52,50 @@ export interface Example {
   createdAt: number;
 }
 
+/** 패러프레이징 쌍을 묶는 세트. 단어장(폴더)과 따로 관리한다. */
+export interface ParaphraseSet {
+  id: string;
+  name: string;
+  /** 이름 중복 판정용 키: 소문자·공백 정리 */
+  nameKey: string;
+  createdAt: number;
+}
+
+/** 패러프레이징(같은 뜻으로 바꿔 쓰는 표현) 한 쌍. 예: purchase → buy (사다, 구입하다) */
+export interface Paraphrase {
+  id: string;
+  /** 원래 표현 (화살표 왼쪽) */
+  word: string;
+  /** 바꿔 쓴 표현 (화살표 오른쪽) */
+  paraphrase: string;
+  /** 한국어 뜻. 없으면 빈 문자열 */
+  meaning: string;
+  /** 중복 판정용 키: 두 표현을 정리해 정렬한 값이라 방향을 바꿔 적어도 같은 쌍으로 본다 */
+  pairKey: string;
+  setId: string;
+  createdAt: number;
+  /** 퀴즈에서 문제로 나온 횟수 */
+  studyCount: number;
+  wrongCount: number;
+  correctCount: number;
+  lastStudiedAt: number | null;
+  /** 다음 복습일 (로컬 날짜 YYYY-MM-DD). 한 번도 풀지 않았으면 null */
+  nextReviewAt: string | null;
+  /** 간격 반복 단계 0~5 */
+  level: number;
+}
+
+/** 회차 종류. 예전 기록에는 없고, 없으면 단어 테스트다. */
+export type SessionKind = 'word' | 'paraphrase';
+
 export interface Session {
   id: string;
+  kind?: SessionKind;
   startedAt: number;
   endedAt: number | null;
   total: number;
   correct: number;
+  /** 틀린 문제의 id (단어 테스트는 단어 id, 패러프레이징 퀴즈는 쌍 id) */
   wrongWordIds: string[];
 }
 
@@ -107,10 +145,18 @@ const SCHEMA_STEPS: SchemaStep[] = [
       await tx.table('folders').add(folder);
       await words.toCollection().modify((word: Word) => { word.folderId = folder.id; });
     }
+  },
+  {
+    // 패러프레이징 쌍과 세트 추가. 새 저장소만 생기고 기존 데이터는 그대로다.
+    version: 3,
+    stores: {
+      paraphraseSets: 'id, &nameKey, createdAt',
+      paraphrases: 'id, &pairKey, setId, createdAt, nextReviewAt'
+    }
   }
 ];
 
-/** 현재 데이터 스키마 버전. 내보내기 파일의 schema_version에도 쓰인다. */
+/** 현재 데이터 스키마(IndexedDB) 버전. 내보내기 파일의 형식 버전은 lib/backup.ts의 BACKUP_VERSION으로 따로 센다. */
 export const SCHEMA_VERSION = SCHEMA_STEPS[SCHEMA_STEPS.length - 1].version;
 
 export class VocabDB extends Dexie {
@@ -119,6 +165,8 @@ export class VocabDB extends Dexie {
   examples!: Table<Example, string>;
   sessions!: Table<Session, string>;
   settings!: Table<SettingRow, string>;
+  paraphraseSets!: Table<ParaphraseSet, string>;
+  paraphrases!: Table<Paraphrase, string>;
 
   constructor(name = 'ai-study-mate-vocab') {
     super(name);

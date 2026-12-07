@@ -1,6 +1,9 @@
-import type { Word } from '@/storage/db';
+import type { Word, WordSource } from '@/storage/db';
 import type { Direction } from '@/storage/settings';
 import { isDue, wrongRate } from './srs';
+
+/** 출제 순서를 정하는 데 쓰는 학습 기록 (단어와 패러프레이징 쌍 공통) */
+export type Schedulable = Pick<Word, 'studyCount' | 'wrongCount' | 'nextReviewAt'> & { source?: WordSource };
 
 export const MIN_WORDS_FOR_TEST = 4;
 
@@ -36,8 +39,9 @@ export const normalizeMeaning = (meaning: string) => meaning.replace(/\s+/g, ' '
  * 우선순위: 복습 예정일이 지난 단어(사용자 추가 단어 먼저) → 오답률 높은 단어 → 학습 횟수 적은 단어 → 나머지 무작위.
  * 우선순위로 뽑은 뒤 순서는 다시 셔플한다.
  */
-export function pickWords(pool: readonly Word[], count: number, today: string, rng: Rng = Math.random): Word[] {
-  const tier = (word: Word) => (isDue(word, today) ? (word.source === 'user' ? 0 : 1) : 2);
+export function pickWords<T extends Schedulable>(pool: readonly T[], count: number, today: string, rng: Rng = Math.random): T[] {
+  // 출처가 없는 항목(패러프레이징 쌍)은 사용자 추가 단어와 같은 순위로 본다.
+  const tier = (word: T) => (isDue(word, today) ? (word.source === 'toeic' ? 1 : 0) : 2);
   // 먼저 섞어 두면 안정 정렬이라 같은 순위끼리는 무작위 순서가 된다.
   const ranked = shuffle(pool, rng).sort((a, b) =>
     tier(a) - tier(b) || wrongRate(b) - wrongRate(a) || a.studyCount - b.studyCount);

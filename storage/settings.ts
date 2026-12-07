@@ -6,6 +6,9 @@ export type Direction = 'en2ko' | 'ko2en' | 'mixed';
 /** 암기 모드에서 카드 앞면에 보여 줄 쪽: 영어만 보고 뜻 떠올리기 / 뜻만 보고 영어 떠올리기 */
 export type StudySide = 'word' | 'meaning';
 
+/** 패러프레이징 퀴즈 방향: 원래 표현 → 바꿔 쓴 표현 고르기 / 바꿔 쓴 표현 → 원래 표현 고르기 / 섞기 */
+export type ParaphraseDirection = 'forward' | 'backward' | 'mixed';
+
 /** 이 기기에만 저장되는 설정. API 키도 여기(IndexedDB)에만 저장된다. */
 export interface Settings {
   geminiApiKey: string;
@@ -31,6 +34,8 @@ export interface Settings {
   studySide: StudySide;
   /** 단어를 마지막으로 추가한 단어장 (단어 추가 칸의 기본 선택) */
   lastFolderId: string | null;
+  /** 패러프레이징 퀴즈 방향. 문제 수·보기 수는 단어 테스트 설정을 같이 쓴다 */
+  paraphraseDirection: ParaphraseDirection;
 }
 
 /** Google AI 공식 문서 기준 신규 프로젝트 권장 Flash 계열 모델 (2026-12 확인) */
@@ -51,7 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   persistRequested: false,
   testScope: null,
   studySide: 'word',
-  lastFolderId: null
+  lastFolderId: null,
+  paraphraseDirection: 'forward'
 };
 
 const clampInt = (value: unknown, min: number, max: number, fallback: number) => {
@@ -73,7 +79,8 @@ export function normalizeSettings(raw: Partial<Record<keyof Settings, unknown>>)
     persistRequested: merged.persistRequested === true,
     testScope: typeof merged.testScope === 'string' && merged.testScope ? merged.testScope : null,
     studySide: merged.studySide === 'meaning' ? 'meaning' : 'word',
-    lastFolderId: typeof merged.lastFolderId === 'string' && merged.lastFolderId ? merged.lastFolderId : null
+    lastFolderId: typeof merged.lastFolderId === 'string' && merged.lastFolderId ? merged.lastFolderId : null,
+    paraphraseDirection: ['forward', 'backward', 'mixed'].includes(merged.paraphraseDirection) ? merged.paraphraseDirection : 'forward'
   };
 }
 

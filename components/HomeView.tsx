@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, BookOpen, CalendarClock, DatabaseBackup, Flame, House, Library, Play, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, BookOpen, CalendarClock, DatabaseBackup, Flame, House, Library, Play, Plus } from 'lucide-react';
 import { useToday } from '@/lib/hooks';
 import { MIN_WORDS_FOR_TEST } from '@/lib/quiz';
 import { daysBetween, isDue, isWeak, studyStreak, toDateStr, wrongRate } from '@/lib/srs';
@@ -53,6 +53,7 @@ export default function HomeView() {
           {summary.due > 0 && <button onClick={() => startTest('review')} disabled={!canTest} className={btn.primary}><CalendarClock size={15} /> 오늘 복습 {summary.due}개</button>}
           <button onClick={() => startTest('normal')} disabled={!canTest} className={summary.due > 0 ? btn.secondary : btn.primary}><Play size={15} /> 테스트 시작</button>
           <button onClick={() => navigate('words')} className={btn.secondary}><Plus size={15} /> 단어 추가</button>
+          <button onClick={() => navigate('paraphrase')} className={btn.secondary}><ArrowRightLeft size={15} /> 패러프레이징 퀴즈</button>
         </div>
       </Card>
       <Card>

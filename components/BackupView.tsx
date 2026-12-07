@@ -6,22 +6,12 @@ import { DatabaseBackup, Download, FileSpreadsheet, FileText, LoaderCircle, Uplo
 import { applyImport, buildPayload, collectBackup, exportFileName, parseCsvBackup, parsePayload, previewImport, recordsToCsv, type ImportMode, type ParsedFile } from '@/lib/backup';
 import { asset } from '@/lib/basePath';
 import { decodeText } from '@/lib/csv';
+import { download } from '@/lib/download';
 import { useToday } from '@/lib/hooks';
 import { daysBetween, toDateStr } from '@/lib/srs';
 import { db } from '@/storage/db';
 import { setSetting, useSettings } from '@/storage/settings';
 import { Card, Heading, Notice, btn } from './ui';
-
-function download(data: BlobPart, fileName: string, type: string) {
-  const url = URL.createObjectURL(new Blob([data], { type }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 export default function BackupView() {
   return <>

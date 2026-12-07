@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BellRing, BookOpen, Brain, ChevronRight, DatabaseBackup, House, ListChecks, LogIn, Settings as SettingsIcon, X } from 'lucide-react';
+import { ArrowRightLeft, BellRing, BookOpen, Brain, ChevronRight, DatabaseBackup, House, ListChecks, LogIn, Settings as SettingsIcon, X } from 'lucide-react';
 import { useHashView, useToday, type View } from '@/lib/hooks';
 import { registerServiceWorker, setAppBadge, showNotification } from '@/lib/notify';
 import { daysBetween, toDateStr, todayStr } from '@/lib/srs';
@@ -18,11 +18,14 @@ import TestView, { type TestRun } from './TestView';
 import BackupView from './BackupView';
 import SettingsView from './SettingsView';
 import StudyView from './StudyView';
+import ParaphraseView from './ParaphraseView';
+import type { ParaphraseRun } from './ParaphraseQuiz';
 
 const NAV: { id: Exclude<View, 'study'>; label: string; icon: typeof House }[] = [
   { id: 'home', label: '홈', icon: House },
   { id: 'words', label: '단어장', icon: BookOpen },
   { id: 'test', label: '테스트', icon: ListChecks },
+  { id: 'paraphrase', label: '패러프레이징', icon: ArrowRightLeft },
   { id: 'backup', label: '백업', icon: DatabaseBackup },
   { id: 'settings', label: '설정', icon: SettingsIcon }
 ];
@@ -39,6 +42,7 @@ export default function App() {
   const [testRequest, setTestRequest] = useState<{ mode: TestMode; at: number } | null>(null);
   // 진행 중인 회차는 다른 화면에 다녀와도 이어서 풀 수 있도록 여기서 보관한다.
   const [run, setRun] = useState<TestRun | null>(null);
+  const [paraphraseRun, setParaphraseRun] = useState<ParaphraseRun | null>(null);
   const [reminder, setReminder] = useState<Reminder | null>(null);
   const [bannerHidden, setBannerHidden] = useState(false);
   const settings = useSettings();
@@ -116,7 +120,7 @@ export default function App() {
           <div className="flex items-center gap-2 text-xs text-slate-400"><span className="font-semibold text-slate-600">내 단어장</span><ChevronRight size={14} /><span className={view === 'study' ? '' : 'text-indigo-600'}>{NAV.find(item => item.id === navView)?.label}</span>{view === 'study' && <><ChevronRight size={14} /><span className="text-indigo-600">암기 모드</span></>}</div>
           <button disabled title="로그인은 준비 중인 기능입니다" className="flex cursor-not-allowed items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-400 lg:hidden"><LogIn size={13} /> 로그인 준비 중</button>
         </header>
-        {due > 0 && !bannerHidden && view !== 'test' && view !== 'study' && <div role="status" className="flex items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5 text-xs text-indigo-800 md:px-10">
+        {due > 0 && !bannerHidden && view !== 'test' && view !== 'study' && !(view === 'paraphrase' && paraphraseRun) && <div role="status" className="flex items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5 text-xs text-indigo-800 md:px-10">
           <BellRing size={15} className="shrink-0" />
           <span className="font-semibold">복습할 단어 {due}개가 기다리고 있어요</span>
           <button onClick={() => nav.startTest('review')} className="ml-auto shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700">지금 복습하기</button>
@@ -127,11 +131,12 @@ export default function App() {
           {view === 'words' && <WordsView folderId={route.param} />}
           {view === 'study' && <StudyView folderId={route.param} />}
           {view === 'test' && <TestView run={run} setRun={setRun} request={testRequest} />}
+          {view === 'paraphrase' && <ParaphraseView setId={route.param} run={paraphraseRun} setRun={setParaphraseRun} />}
           {view === 'backup' && <BackupView />}
           {view === 'settings' && <SettingsView />}
         </div>
         <nav className="fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 gap-0.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-xl backdrop-blur lg:hidden">
-          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex min-w-[56px] flex-col items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold ${navView === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
+          {NAV.map(item => <button key={item.id} onClick={() => navigate(item.id)} className={`flex min-w-[48px] flex-col items-center gap-0.5 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold ${navView === item.id ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><item.icon size={16} />{item.label}</button>)}
         </nav>
       </main>
       {reminder && <ReminderModal reminder={reminder} onClose={() => setReminder(null)} onReview={() => { setReminder(null); nav.startTest('review'); }} />}
